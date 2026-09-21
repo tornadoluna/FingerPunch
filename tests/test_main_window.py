@@ -9,11 +9,31 @@ same signal wiring the running application uses.
 import sqlite3
 from unittest.mock import patch
 
+import pytest
 from PySide6.QtWidgets import QDialog, QLabel
 
 from fingerpunch.ui import main_window
 from fingerpunch.ui.results_dialog import NEW_TEXT_RESULT
+from tests import test_attribution as attribution
 from tests.conftest import SAMPLE
+
+
+@pytest.fixture
+def tracking_window(window, monkeypatch):
+    monkeypatch.setattr(
+        type(window.camera_panel), "is_tracking", property(lambda panel: True)
+    )
+    return window
+
+
+def play_press(window, character, finger, at=6):
+    frames = attribution.flat()
+    if finger is not None:
+        attribution.press(frames, finger, at)
+    snapshots = attribution.build(frames, start=10.0 + len(window.attributions) * 100.0)
+    window.receive_keystroke(character, snapshots[at].timestamp)
+    for snapshot in snapshots:
+        window.receive_landmarks(snapshot)
 
 
 def type_text(window, text):
@@ -378,3 +398,94 @@ class TestMessageBox:
         dialog = shown[0]
         assert dialog.windowTitle() == "A title"
         assert [label.text() for label in dialog.findChildren(QLabel)] == ["A message"]
+
+
+class TestPressAttribution:
+    def test_keystrokes_are_ignored_while_tracking_is_off(self, window):
+        window.receive_keystroke("f", 1.0)
+
+        assert window.attributor.pending == 0
+
+    def test_keystrokes_are_queued_while_tracking_is_on(self, tracking_window):
+        tracking_window.receive_keystroke("f", 1.0)
+
+        assert tracking_window.attributor.pending == 1
+
+    def test_keystrokes_are_ignored_once_the_session_is_finished(self, tracking_window):
+        tracking_window.is_done = True
+
+        tracking_window.receive_keystroke("f", 1.0)
+
+        assert tracking_window.attributor.pending == 0
+
+    def test_typing_through_the_input_reaches_the_attributor(self, tracking_window):
+        tracking_window.input_edit.key_pressed.emit("f", 1.0)
+
+        assert tracking_window.attributor.pending == 1
+
+    def test_a_press_is_attributed_and_shown(self, tracking_window):
+        play_press(tracking_window, "f", attribution.LEFT_INDEX)
+
+        assert [item.finger for item in tracking_window.attributions] == [
+            attribution.LEFT_INDEX
+        ]
+        assert tracking_window.camera_panel.feedback.text() == "'f': left index"
+
+    def test_a_correct_press_is_shown_in_the_success_colour(self, tracking_window):
+        play_press(tracking_window, "f", attribution.LEFT_INDEX)
+
+        assert main_window.styles.SUCCESS in tracking_window.camera_panel.feedback.styleSheet()
+
+    def test_a_wrong_press_is_shown_in_the_warning_colour(self, tracking_window):
+        play_press(tracking_window, "y", attribution.LEFT_INDEX)
+
+        assert main_window.styles.WARNING in tracking_window.camera_panel.feedback.styleSheet()
+        assert tracking_window.attributions[0].correct is False
+
+    def test_an_unseen_press_is_shown_in_the_muted_colour(self, tracking_window):
+        play_press(tracking_window, "f", None)
+
+        assert main_window.styles.TEXT_MUTED in tracking_window.camera_panel.feedback.styleSheet()
+        assert tracking_window.attributions[0].finger is None
+
+    def test_resetting_clears_the_tally_and_the_feedback(self, tracking_window):
+        play_press(tracking_window, "f", attribution.LEFT_INDEX)
+
+        tracking_window.reset_practice()
+
+        assert tracking_window.attributions == []
+        assert tracking_window.attributor.pending == 0
+        assert tracking_window.camera_panel.feedback.text() == ""
+
+    def test_the_report_counts_the_presses_of_the_session(self, tracking_window):
+        play_press(tracking_window, "f", attribution.LEFT_INDEX)
+        play_press(tracking_window, "f", attribution.LEFT_MIDDLE)
+
+        report = tracking_window.finger_report()
+
+        assert report.attributed == 2
+        assert report.correct == 1
+
+    def test_the_report_flushes_a_keystroke_the_camera_never_caught_up_with(
+        self, tracking_window
+    ):
+        tracking_window.receive_keystroke("f", 1.0)
+
+        report = tracking_window.finger_report()
+
+        assert tracking_window.attributor.pending == 0
+        assert report.unattributed == 1
+
+    def test_a_window_with_no_camera_reports_nothing(self, window):
+        assert window.finger_report().attributed == 0
+
+    def test_finishing_a_session_hands_the_report_to_the_dialog(
+        self, tracking_window, results_dialog
+    ):
+        play_press(tracking_window, "f", attribution.LEFT_INDEX)
+        type_text(tracking_window, SAMPLE)
+
+        report = results_dialog.call_args[0][2]
+
+        assert report.attributed == 1
+        assert report.correct == 1

@@ -52,6 +52,7 @@ def _default_controller_factory(
         detector_factory=_default_detector_factory if track_hands else None,
     )
 
+
 PREVIEW_WIDTH = 288
 PREVIEW_HEIGHT = 162
 OFF_MESSAGE = "Camera off"
@@ -68,6 +69,7 @@ NO_FRAMES_REPORT = NO_FRAMES
 
 class CameraPanel(QGroupBox):
     frame_ready = Signal(object)
+    landmarks_ready = Signal(object)
     positioning_checked = Signal(object)
 
     def __init__(
@@ -113,13 +115,25 @@ class CameraPanel(QGroupBox):
         )
         self.preview.hide()
 
+        self.feedback = QLabel("")
+        self.feedback.setFont(styles.ui_font(12, QFont.Weight.DemiBold))
+        self.feedback.setStyleSheet(styles.label_style(styles.TEXT_MUTED))
+        self.feedback.setFixedWidth(PREVIEW_WIDTH)
+        self.feedback.setWordWrap(True)
+
+        preview_column = QVBoxLayout()
+        preview_column.setSpacing(10)
+        preview_column.addWidget(self.preview)
+        preview_column.addWidget(self.feedback)
+        preview_column.addStretch()
+
         controls = self._build_controls()
         controls.addStretch()
 
         layout = QHBoxLayout()
         layout.setContentsMargins(16, 20, 16, 16)
         layout.setSpacing(16)
-        layout.addWidget(self.preview, alignment=Qt.AlignTop)
+        layout.addLayout(preview_column)
         layout.addLayout(controls, stretch=1)
 
         self.setLayout(layout)
@@ -217,6 +231,17 @@ class CameraPanel(QGroupBox):
     def is_enabled(self) -> bool:
         return self.toggle.isChecked()
 
+    @property
+    def is_tracking(self) -> bool:
+        return self.track_hands and self.toggle.isChecked()
+
+    def set_feedback(self, message: str, color: str) -> None:
+        self.feedback.setText(message)
+        self.feedback.setStyleSheet(styles.label_style(color))
+
+    def clear_feedback(self) -> None:
+        self.set_feedback("", styles.TEXT_MUTED)
+
     def detect_devices(self) -> None:
         found = self._probe()
         if not found:
@@ -251,6 +276,7 @@ class CameraPanel(QGroupBox):
     def _apply_tracking(self, enabled: bool) -> None:
         self.track_hands = enabled
         self._landmarks = None
+        self.clear_feedback()
         self._rebuild_controller()
 
         if not self.toggle.isChecked():
@@ -296,6 +322,7 @@ class CameraPanel(QGroupBox):
         self._landmarks = snapshot
         if self._collecting is not None:
             self._collecting.append(snapshot)
+        self.landmarks_ready.emit(snapshot)
 
     def check_positioning(self) -> None:
         if not (self.track_hands and self.toggle.isChecked()):
@@ -373,6 +400,7 @@ class CameraPanel(QGroupBox):
             self._controller.stop()
             self.toggle.setText("Enable Camera")
             self._set_status(OFF_MESSAGE, styles.TEXT_MUTED)
+            self.clear_feedback()
             self.preview.clear()
             self.preview.hide()
 
@@ -403,6 +431,7 @@ class CameraPanel(QGroupBox):
         self.toggle.blockSignals(False)
         self.preview.clear()
         self.preview.hide()
+        self.clear_feedback()
         self._set_status(message, styles.DANGER)
 
     def _release_status(self) -> None:
@@ -416,5 +445,6 @@ class CameraPanel(QGroupBox):
         self._check_timer.stop()
         self._collecting = None
         self._status_held = False
+        self.clear_feedback()
         self._stop_download()
         self._controller.stop()

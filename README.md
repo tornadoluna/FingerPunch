@@ -39,7 +39,7 @@ As someone who developed the inefficient habit of "fingerpunching" - typing with
 - Reset Functionality: "Try Again" and "New Text" options
 - Text Customization: Adjustable word count (10-500 words)
 - Professional UI: Modern, responsive design with dynamic resizing
-- Automated Testing: 672 pytest tests with 99% coverage, enforced in CI (see Testing & Quality below)
+- Automated Testing: 798 pytest tests with 99% coverage, enforced in CI (see Testing & Quality below)
 - Data Persistence: SQLite database for session history and progress tracking
 - History Viewer: View past sessions with detailed statistics and trends
 - Performance Charts: Visual graphs showing WPM and accuracy progress over time
@@ -51,13 +51,15 @@ As someone who developed the inefficient habit of "fingerpunching" - typing with
 - Error Handling: Storage failures are reported in the interface rather than crashing, and a failed save still shows your results
 - Logging: Rotating log file beside the database, with unhandled exceptions recorded
 - Incremental Rendering: Only the characters that changed are repainted, so keystroke cost stays flat as sample length grows
+- Press Attribution: With the camera on, each keystroke is matched to the finger that actually pressed it and compared against the finger that should have, live during the session and summarised at the end
 
 ### In Development
 - Camera Integration: OpenCV camera feed capture with MediaPipe finger processing
   - Finger Mapping: standard QWERTY touch-typing assignment, key to expected finger (done)
   - Camera capture: opt-in live preview, read on a worker thread, with device selection (done)
   - Hand landmarks: MediaPipe hand tracking with a live skeleton overlay (done)
-  - Press attribution and live finger feedback (not yet started)
+  - Press attribution: each keystroke matched to the finger that pressed it, with live feedback (done)
+  - Per-finger history stored across sessions (not yet started)
 
 ### Future Enhancements
 - Improve text generation with markov chains or GPT-3 for more natural sentences
@@ -69,7 +71,7 @@ As someone who developed the inefficient habit of "fingerpunching" - typing with
 - Backend: Python 3.12+ - Core application logic
 - Testing: pytest + pytest-cov - Comprehensive test suite
 - Data Visualization: matplotlib - Performance charts and progress tracking
-- Computer Vision: OpenCV - Camera feed capture; MediaPipe (planned) - finger processing
+- Computer Vision: OpenCV - Camera feed capture; MediaPipe - hand landmark detection
 - Data Storage: SQLite - Session persistence
 - Build System: Standard Python packaging
 ## Quick Start
@@ -213,11 +215,34 @@ The camera checks the first few frames when it opens, and falls back to the
 driver's own format if they come back damaged, so a bad MJPG implementation
 costs a moment at startup rather than a broken picture and a flooded log.
 
-### Finger Training (Future)
-- Camera Setup: Position camera to view keyboard and hands
-- Finger Mapping: App will guide optimal finger placement
-- Real-time Feedback: Visual cues for incorrect finger usage
-- Practice Drills: Targeted exercises for problem keys
+### Finger Feedback While You Type
+With **Track hands** on and the camera enabled, every keystroke is matched to
+the finger that pressed it. The line under the preview names the key and the
+finger, in green when it was the right one and amber when it was not, for
+example `'y': used left index, expected right index`.
+
+The match is made without ever looking at the keyboard. Qt reports the exact
+moment a key went down, the standard QWERTY assignment says which finger owns
+that key, and the camera only has to answer which finger was travelling
+downwards at that moment. A fingertip's position is measured relative to its
+own wrist and scaled by the size of the hand, so moving your whole hand or
+sitting closer to the camera changes nothing; only a finger extending away from
+its own wrist counts as a press.
+
+When two fingers descend by a similar amount the app says nothing rather than
+guessing, unless both candidates would give the same verdict - both thumbs on
+the space bar, for instance, where either one is correct. Presses the camera
+could not resolve are counted separately and reported as "Presses Not Seen"
+rather than being scored as mistakes.
+
+The end-of-session dialog adds a **Correct Finger** percentage and names the
+fingers worth practising, ranked by the share of their own keys that some other
+finger reached first. Nothing from the
+camera is written to disk: the database records typing results only, never
+frames or landmarks.
+
+### Practice Drills (Future)
+- Targeted exercises for the fingers you get wrong most often
 ## Project Structure
 ```
 FingerPunch/
@@ -236,6 +261,7 @@ FingerPunch/
 │   │   ├── detector.py           # MediaPipe adapter behind a Protocol
 │   │   ├── overlay.py            # Hand skeleton drawing
 │   │   ├── positioning.py        # Camera positioning assessment
+│   │   ├── attribution.py        # Keystroke to finger matching
 │   │   ├── worker.py             # Frame grabbing thread and its lifecycle
 │   │   └── image.py              # Frame to QImage conversion
 │   ├── logging_config.py         # Log file setup and exception hook
@@ -263,6 +289,7 @@ FingerPunch/
 │   ├── test_detector.py          # MediaPipe adapter behaviour
 │   ├── test_overlay.py           # Skeleton topology and drawing
 │   ├── test_positioning.py       # Positioning assessment
+│   ├── test_attribution.py       # Press attribution and per-finger tallies
 │   ├── test_stats_incremental.py # Incremental counting vs brute force
 │   ├── test_logging_config.py    # Logging setup and exception hook
 │   ├── test_error_handling.py    # Storage failure boundaries
@@ -285,22 +312,31 @@ FingerPunch/
 ## Testing & Quality
 
 ### Test Coverage
-- fingerpunch/logging_config.py: 100%
-- fingerpunch/paths.py: 100%
+- fingerpunch/camera/attribution.py: 100%
+- fingerpunch/camera/devices.py: 100%
+- fingerpunch/camera/image.py: 100%
+- fingerpunch/camera/landmarks.py: 100%
+- fingerpunch/camera/overlay.py: 100%
+- fingerpunch/camera/positioning.py: 100%
 - fingerpunch/camera/worker.py: 100%
 - fingerpunch/finger_map.py: 100%
-- fingerpunch/ui/camera_panel.py: 100%
+- fingerpunch/logging_config.py: 100%
+- fingerpunch/paths.py: 100%
 - fingerpunch/text_diff.py: 100%
 - fingerpunch/ui/main_window.py: 100%
 - fingerpunch/ui/results_dialog.py: 100%
 - fingerpunch/ui/widgets.py: 100%
+- fingerpunch/camera/source.py: 99%
 - fingerpunch/data_manager.py: 99%
 - fingerpunch/stats.py: 99%
+- fingerpunch/ui/camera_panel.py: 99%
 - fingerpunch/ui/history_dialog.py: 98%
-- fingerpunch/ui/styles.py: 98%
+- fingerpunch/camera/detector.py: 97%
 - fingerpunch/__main__.py: 96%
+- fingerpunch/ui/styles.py: 96%
 - fingerpunch/text_generator.py: 95%
-- Overall: 99% across 672 automated tests
+- fingerpunch/camera/model.py: 88%
+- Overall: 99% across 798 automated tests
 
 CI fails if overall coverage drops below 90%. Qt tests run against a real
 widget on the offscreen platform rather than against mocks, so they exercise
@@ -337,10 +373,11 @@ ruff check .
 - [ ] User profiles
 
 ### Phase 3: Camera Integration
-- [ ] OpenCV setup
-- [ ] MediaPipe finger tracking
-- [ ] Real-time finger to keystroke mapping
-- [ ] Finger placement feedback
+- [x] OpenCV setup
+- [x] MediaPipe finger tracking
+- [x] Real-time finger to keystroke mapping
+- [x] Finger placement feedback
+- [ ] Per-finger accuracy stored across sessions
 
 ### Phase 4: Advanced Features
 - [ ] Adaptive difficulty
@@ -363,7 +400,9 @@ ruff check .
 ## Privacy & Security
 
 - No Data Collection: All practice data stored locally
-- Camera Usage: Optional, only for finger tracking features
+- Camera Usage: Optional, off by default, and only for finger tracking
+- No Video Retained: Frames and hand landmarks stay in memory for the fraction
+  of a second they are needed; nothing from the camera is written to disk
 - Local Storage: SQLite database for session history
 - No External Dependencies: Self-contained application
 

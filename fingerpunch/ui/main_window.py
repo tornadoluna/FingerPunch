@@ -25,6 +25,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from fingerpunch.camera.attribution import (
+    Attribution,
+    FingerReport,
+    PressAttributor,
+    feedback_message,
+    summarise,
+)
+from fingerpunch.camera.landmarks import LandmarkSnapshot
 from fingerpunch.data_manager import DataManager, StorageError
 from fingerpunch.stats import StatsWorker
 from fingerpunch.text_diff import dirty_range
@@ -51,6 +59,12 @@ _CHARACTER_FORMATS = {
 }
 
 
+def _feedback_color(attribution: Attribution) -> str:
+    if attribution.finger is None:
+        return styles.TEXT_MUTED
+    return styles.SUCCESS if attribution.correct else styles.WARNING
+
+
 class TypingPracticeApp(QWidget):
     stats_updated = Signal(str, str, str)
     text_updated = Signal(str)
@@ -73,6 +87,8 @@ class TypingPracticeApp(QWidget):
         self.progress_bar.setValue(0)
         self.progress_bar.setStyleSheet(styles.PROGRESS_BAR_STYLE)
         self.data_manager = DataManager()
+        self.attributor = PressAttributor()
+        self.attributions: list[Attribution] = []
         self._init_ui()
 
         self.stats_worker = StatsWorker(self)
@@ -90,6 +106,7 @@ class TypingPracticeApp(QWidget):
         main_layout.addWidget(self._build_input_group())
         main_layout.addWidget(self._build_control_group())
         self.camera_panel = CameraPanel(settings=self.data_manager)
+        self.camera_panel.landmarks_ready.connect(self.receive_landmarks)
         main_layout.addWidget(self.camera_panel)
         main_layout.addStretch()
         self.setLayout(main_layout)
@@ -140,6 +157,7 @@ class TypingPracticeApp(QWidget):
         self.input_edit.setMinimumHeight(140)
         self.input_edit.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.input_edit.textChanged.connect(self.check_progress)
+        self.input_edit.key_pressed.connect(self.receive_keystroke)
         layout.addWidget(self.input_edit)
 
         group.setLayout(layout)
@@ -220,10 +238,34 @@ class TypingPracticeApp(QWidget):
             self.timer.start(1000)
             self.input_edit.setFocus()
 
+    def receive_keystroke(self, character: str, timestamp: float) -> None:
+        if self.is_done or not self.camera_panel.is_tracking:
+            return
+        self.attributor.record_keystroke(timestamp, character)
+
+    def receive_landmarks(self, snapshot: LandmarkSnapshot) -> None:
+        self.attributor.record_snapshot(snapshot)
+        self._collect_attributions()
+
+    def _collect_attributions(self) -> None:
+        for attribution in self.attributor.take():
+            self.attributions.append(attribution)
+            self.camera_panel.set_feedback(
+                feedback_message(attribution), _feedback_color(attribution)
+            )
+
+    def finger_report(self) -> FingerReport:
+        self.attributor.flush()
+        self._collect_attributions()
+        return summarise(self.attributions)
+
     def reset_practice(self) -> None:
         self.start_time = None
         self.elapsed_time = 0
         self.is_done = False
+        self.attributor.reset()
+        self.attributions.clear()
+        self.camera_panel.clear_feedback()
         self.stats_worker.reset_stats()
         self.timer.stop()
         self.input_edit.clear()
@@ -304,6 +346,7 @@ class TypingPracticeApp(QWidget):
 
     def show_results_dialog(self) -> None:
         stats = self.stats_worker.get_final_stats()
+        report = self.finger_report()
         try:
             self.data_manager.save_session(stats, self.sample_text)
             self.data_manager.update_streaks()
@@ -320,7 +363,7 @@ class TypingPracticeApp(QWidget):
                 "Session finished: %.1f wpm, %.1f%% accuracy", stats["wpm"], stats["accuracy"]
             )
 
-        dialog = ResultsDialog(stats, self)
+        dialog = ResultsDialog(stats, self, report)
         result = dialog.exec()
 
         if result == QDialog.Accepted:

@@ -684,3 +684,140 @@ class TestImageConversion:
         image = frame_to_image(frame)
 
         assert image.pixel(0, 0) == 0xFF0000FF
+
+
+class TestLandmarksReachTheWindow:
+    def test_a_snapshot_is_passed_on(self, panel):
+        seen = []
+        panel.landmarks_ready.connect(seen.append)
+        snapshot = LandmarkSnapshot(1.0, ())
+
+        panel._fake.landmarks_ready.emit(snapshot)
+
+        assert seen == [snapshot]
+
+    def test_a_snapshot_is_still_passed_on_while_positioning_is_checked(self, panel):
+        seen = []
+        panel.landmarks_ready.connect(seen.append)
+        panel._collecting = []
+
+        panel._fake.landmarks_ready.emit(LandmarkSnapshot(1.0, ()))
+
+        assert len(seen) == 1
+        assert len(panel._collecting) == 1
+
+
+class TestTrackingState:
+    def test_tracking_is_off_before_anything_is_enabled(self, panel):
+        assert panel.is_tracking is False
+
+    def test_tracking_needs_the_camera_as_well_as_the_checkbox(self, panel):
+        panel._apply_tracking(True)
+
+        assert panel.track_hands is True
+        assert panel.is_tracking is False
+
+    def test_tracking_is_live_with_both_switched_on(self, panel):
+        panel._apply_tracking(True)
+        panel.toggle.setChecked(True)
+
+        assert panel.is_tracking is True
+
+
+class TestFeedbackLine:
+    def test_it_starts_empty(self, panel):
+        assert panel.feedback.text() == ""
+
+    def test_a_message_is_shown(self, panel):
+        panel.set_feedback("'f': left index", camera_panel.styles.SUCCESS)
+
+        assert panel.feedback.text() == "'f': left index"
+        assert camera_panel.styles.SUCCESS in panel.feedback.styleSheet()
+
+    def test_it_clears_when_the_camera_is_switched_off(self, panel):
+        panel.toggle.setChecked(True)
+        panel.set_feedback("'f': left index", camera_panel.styles.SUCCESS)
+
+        panel.toggle.setChecked(False)
+
+        assert panel.feedback.text() == ""
+
+    def test_it_clears_when_tracking_is_switched_off(self, panel):
+        panel._apply_tracking(True)
+        panel.set_feedback("'f': left index", camera_panel.styles.SUCCESS)
+
+        panel._apply_tracking(False)
+
+        assert panel.feedback.text() == ""
+
+    def test_it_clears_when_the_camera_fails(self, panel):
+        panel.toggle.setChecked(True)
+        panel.set_feedback("'f': left index", camera_panel.styles.SUCCESS)
+
+        panel._fake.failed.emit("gone")
+
+        assert panel.feedback.text() == ""
+
+    def test_it_clears_on_shutdown(self, panel):
+        panel.set_feedback("'f': left index", camera_panel.styles.SUCCESS)
+
+        panel.shutdown()
+
+        assert panel.feedback.text() == ""
+
+
+class TestRedundantChangesDoNothing:
+    def test_re_selecting_the_current_resolution_does_not_rebuild(self, panel):
+        before = len(panel._controllers)
+
+        panel._on_resolution_changed(panel.resolution_combo.currentIndex())
+
+        assert len(panel._controllers) == before
+
+    def test_re_selecting_the_current_device_does_not_rebuild(self, panel):
+        before = len(panel._controllers)
+
+        panel._on_device_changed(panel.device_combo.currentIndex())
+
+        assert len(panel._controllers) == before
+
+    def test_a_resolution_slot_without_data_is_ignored(self, panel):
+        panel.resolution_combo.addItem("nonsense")
+        before = panel.resolution
+
+        panel._on_resolution_changed(panel.resolution_combo.count() - 1)
+
+        assert panel.resolution == before
+
+    def test_a_device_slot_without_data_is_ignored(self, panel):
+        panel.device_combo.addItem("nonsense")
+        before = panel.device_index
+
+        panel._on_device_changed(panel.device_combo.count() - 1)
+
+        assert panel.device_index == before
+
+    def test_ticking_track_hands_when_it_is_already_on_does_nothing(self, panel):
+        panel._apply_tracking(True)
+        before = len(panel._controllers)
+
+        panel._on_track_toggled(True)
+
+        assert len(panel._controllers) == before
+
+
+class TestSelectingAnUnlistedDevice:
+    def test_the_device_is_added_to_the_dropdown(self, panel):
+        panel._select_device(7)
+
+        assert panel.device_combo.findData(7) != -1
+        assert panel.device_combo.currentData() == 7
+        assert panel.device_index == 7
+
+    def test_a_listed_device_is_not_added_twice(self, panel):
+        panel.detect_devices()
+        before = panel.device_combo.count()
+
+        panel._select_device(2)
+
+        assert panel.device_combo.count() == before

@@ -1,4 +1,5 @@
 import sqlite3
+import time
 
 import pytest
 from PySide6.QtCore import QMimeData, Qt
@@ -140,3 +141,53 @@ class TestSessionCannotBePasted:
 
     def test_the_window_uses_the_paste_proof_input(self, window):
         assert isinstance(window.input_edit, TypingInput)
+
+
+class TestKeystrokesAreReported:
+    def test_a_printable_key_reports_its_character(self, typing_input):
+        seen = []
+        typing_input.key_pressed.connect(lambda text, at: seen.append(text))
+
+        QTest.keyClicks(typing_input, "fj")
+
+        assert seen == ["f", "j"]
+
+    def test_the_space_bar_is_reported(self, typing_input):
+        seen = []
+        typing_input.key_pressed.connect(lambda text, at: seen.append(text))
+
+        QTest.keyClick(typing_input, Qt.Key_Space)
+
+        assert seen == [" "]
+
+    def test_backspace_is_not_reported(self, typing_input):
+        typing_input.setPlainText("fj")
+        seen = []
+        typing_input.key_pressed.connect(lambda text, at: seen.append(text))
+
+        QTest.keyClick(typing_input, Qt.Key_Backspace)
+
+        assert seen == []
+
+    def test_a_modifier_alone_is_not_reported(self, typing_input):
+        seen = []
+        typing_input.key_pressed.connect(lambda text, at: seen.append(text))
+
+        QTest.keyClick(typing_input, Qt.Key_Shift)
+
+        assert seen == []
+
+    def test_the_key_still_reaches_the_document(self, typing_input):
+        QTest.keyClicks(typing_input, "fj")
+
+        assert typing_input.toPlainText() == "fj"
+
+    def test_the_reported_time_is_on_the_frame_clock(self, typing_input):
+        seen = []
+        typing_input.key_pressed.connect(lambda text, at: seen.append(at))
+        before = time.monotonic()
+
+        QTest.keyClick(typing_input, Qt.Key_F)
+        after = time.monotonic()
+
+        assert before <= seen[0] <= after

@@ -408,3 +408,86 @@ class TestSlips:
         )
 
         assert {slip.used for slip in report.slips} == {LEFT_MIDDLE, RIGHT_INDEX}
+
+
+def a_slip(character, intended, finger):
+    fingers = expected_fingers(intended)
+    expected = next(iter(fingers)) if len(fingers) == 1 else None
+    return Attribution(Keystroke(1.0, character, expected, 0, intended), finger)
+
+
+class TestWrongKeys:
+    def test_the_press_is_judged_against_the_key_that_was_wanted(self):
+        slip = a_slip("t", "y", LEFT_INDEX)
+
+        assert slip.correct is False
+        assert slip.wrong_finger is True
+        assert feedback_message(slip) == "Y: use your right index, not your left index"
+
+    def test_the_right_finger_on_the_wrong_key_is_a_miss_but_not_a_wrong_finger(self):
+        slip = a_slip("u", "y", RIGHT_INDEX)
+
+        assert slip.correct is False
+        assert slip.wrong_finger is False
+        assert feedback_message(slip) == "Pressed U instead of Y"
+
+    def test_it_counts_even_when_the_finger_was_not_seen(self):
+        slip = a_slip("t", "y", None)
+
+        assert slip.judged is True
+        assert slip.correct is False
+        assert feedback_message(slip) == "Pressed T instead of Y"
+
+    def test_a_key_in_place_of_a_space_blames_no_finger(self):
+        slip = a_slip("y", " ", RIGHT_INDEX)
+
+        assert slip.correct is False
+        assert slip.wrong_finger is False
+        assert feedback_message(slip) == "Pressed Y instead of Space"
+
+    def test_a_missed_shift_is_not_a_wrong_key(self):
+        assert a_slip("t", "T", LEFT_INDEX).correct is True
+
+    def test_correcting_a_wrong_key_does_not_restore_a_perfect_score(self):
+        report = summarise(
+            [a_slip("t", "y", LEFT_INDEX), Attribution(keystroke("y"), RIGHT_INDEX)]
+        )
+
+        assert (report.correct, report.attributed) == (1, 2)
+        assert report.slips == (KeySlip("y", RIGHT_INDEX, LEFT_INDEX, 1),)
+        assert report.fingers == (FingerCount(RIGHT_INDEX, 2, 1),)
+
+    def test_misses_without_a_wrong_finger_are_not_listed_as_slips(self):
+        report = summarise(
+            [
+                a_slip("u", "y", RIGHT_INDEX),
+                a_slip("t", "y", None),
+                a_slip("y", " ", RIGHT_INDEX),
+            ]
+        )
+
+        assert (report.correct, report.attributed, report.unattributed) == (0, 3, 0)
+        assert report.slips == ()
+        assert report.fingers == (FingerCount(RIGHT_INDEX, 2, 0),)
+
+    @pytest.mark.parametrize("pressed, intended", [("t", "y"), (" ", "y"), ("5", "y"), ("y", " ")])
+    def test_a_wrong_key_is_always_recorded(self, attributor, pressed, intended):
+        assert attributor.record_keystroke(10.0, pressed, 0, intended) is True
+        for item in pressing(LEFT_INDEX, "t", 10.0):
+            attributor.record_snapshot(item)
+
+        (attribution,) = attributor.take()
+        assert attribution.judged is True
+        assert attribution.correct is False
+        assert attribution.keystroke.expected == (None if intended == " " else RIGHT_INDEX)
+
+    def test_a_space_in_the_right_place_is_still_not_judged(self, attributor):
+        assert attributor.record_keystroke(10.0, " ", 0, " ") is False
+
+    def test_a_wrong_key_at_the_very_end_is_not_dropped(self, attributor):
+        attributor.record_snapshot(snapshot(10.0))
+        attributor.record_keystroke(10.01, "t", 0, "y")
+
+        attributor.flush()
+
+        assert len(attributor.take()) == 1

@@ -40,7 +40,7 @@ As someone who developed the inefficient habit of "fingerpunching" - typing with
 - Reset Functionality: "Try Again" and "New Text" options
 - Text Customization: Adjustable word count (10-500 words)
 - Professional UI: Modern, responsive design with dynamic resizing
-- Automated Testing: 994 pytest tests with 99% coverage, enforced in CI (see Testing & Quality below)
+- Automated Testing: 1012 pytest tests with 99% coverage, enforced in CI (see Testing & Quality below)
 - Data Persistence: SQLite database for session history and progress tracking
 - History Viewer: View past sessions with detailed statistics and trends
 - Performance Charts: Speed and accuracy over time on separate axes, with a readout for the session under the pointer
@@ -236,15 +236,19 @@ Shift key on the other hand. The guide needs no camera.
    - the letter turns amber and underlined in the sample text, until you delete it
      and type it again.
 
-A letter that is wrong altogether stays red, whichever finger typed it.
+A letter that is wrong altogether stays red, whichever finger typed it. It also
+counts as a miss in the finger score, judged against the key the text wanted:
+typing T with your left index when the text says Y tells you to use your right
+index for Y. As with typing accuracy, going back and fixing a mistake does not
+remove it from the score.
 
 Calibration teaches the app where the keys sit in the camera picture. Two or
 three slips are set aside, and a run that does not line up is refused rather
 than used. When a key goes down, the app works out where each fingertip was at
-that moment and names the one nearest to the key. When the finger that should
-have been used is almost as close as the nearest one, or no finger is close to
-the key, it says it could not tell. Those presses are reported as "Presses Not
-Seen" rather than scored as mistakes.
+that moment and names the one nearest to the key. When the key was right but
+the finger that should have been used is almost as close as the nearest one, or
+no finger is close to the key, it says it could not tell. Those presses are
+reported as "Presses Not Seen" rather than scored as mistakes.
 
 If you cancel, tracking stays on and **Calibrate Keys** opens it again. Use the
 same button whenever the camera, keyboard or laptop moves. The calibration
@@ -371,7 +375,7 @@ FingerPunch/
 - fingerpunch/ui/styles.py: 96%
 - fingerpunch/text_generator.py: 95%
 - fingerpunch/camera/model.py: 88%
-- Overall: 99% across 994 automated tests
+- Overall: 99% across 1012 automated tests
 
 CI fails if overall coverage drops below 90%. Qt tests run against a real
 widget on the offscreen platform rather than against mocks, so they exercise

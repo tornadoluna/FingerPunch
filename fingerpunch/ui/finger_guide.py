@@ -289,7 +289,7 @@ class FingerGuide(QWidget):
         self._end_mistake()
 
     def show_press(self, attribution: Attribution) -> None:
-        if attribution.finger is not None:
+        if attribution.judged:
             self._checked += 1
             self._correct += attribution.correct
             self.tally.setText(f"Correct finger: {self._correct} of {self._checked}")
@@ -300,7 +300,7 @@ class FingerGuide(QWidget):
                 return
         if self._mistake_timer.isActive():
             return
-        color = styles.TEXT_MUTED if attribution.finger is None else styles.SUCCESS
+        color = styles.SUCCESS if attribution.correct else styles.TEXT_MUTED
         self._set_feedback(feedback_message(attribution), color)
 
     def reset(self) -> None:

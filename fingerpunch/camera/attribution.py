@@ -29,8 +29,17 @@ class Position(NamedTuple):
 class Keystroke(NamedTuple):
     timestamp: float
     character: str
-    expected: Finger
+    expected: Finger | None
     position: int | None = None
+    intended: str | None = None
+
+    @property
+    def target(self) -> str:
+        return self.character if self.intended is None else self.intended
+
+    @property
+    def wrong_key(self) -> bool:
+        return self.target.lower() != self.character.lower()
 
 
 class Attribution(NamedTuple):
@@ -38,8 +47,18 @@ class Attribution(NamedTuple):
     finger: Finger | None
 
     @property
+    def judged(self) -> bool:
+        return self.finger is not None or self.keystroke.wrong_key
+
+    @property
+    def wrong_finger(self) -> bool:
+        return None not in (self.finger, self.keystroke.expected) and (
+            self.finger != self.keystroke.expected
+        )
+
+    @property
     def correct(self) -> bool:
-        return self.finger == self.keystroke.expected
+        return self.judged and not self.wrong_finger and not self.keystroke.wrong_key
 
 
 class FingerCount(NamedTuple):
@@ -163,18 +182,21 @@ def summarise(attributions: Iterable[Attribution]) -> FingerReport:
     presses: Counter[Finger] = Counter()
     correct: Counter[Finger] = Counter()
     slips: Counter[tuple[str, Finger, Finger]] = Counter()
-    unattributed = 0
+    attributed = right = unattributed = 0
 
     for attribution in attributions:
-        if attribution.finger is None:
+        if not attribution.judged:
             unattributed += 1
             continue
+        attributed += 1
+        right += attribution.correct
         finger = attribution.keystroke.expected
+        if finger is None:
+            continue
         presses[finger] += 1
-        if attribution.correct:
-            correct[finger] += 1
-        else:
-            slips[attribution.keystroke.character.lower(), finger, attribution.finger] += 1
+        correct[finger] += attribution.correct
+        if attribution.wrong_finger:
+            slips[attribution.keystroke.target.lower(), finger, attribution.finger] += 1
 
     counts = tuple(
         FingerCount(finger, presses[finger], correct[finger])
@@ -182,8 +204,8 @@ def summarise(attributions: Iterable[Attribution]) -> FingerReport:
         if presses[finger]
     )
     return FingerReport(
-        sum(presses.values()),
-        sum(correct.values()),
+        attributed,
+        right,
         unattributed,
         counts,
         tuple(KeySlip(*slip, count) for slip, count in slips.most_common()),
@@ -194,13 +216,19 @@ def finger_advice(character: str, expected: Finger, used: Finger) -> str:
     return f"{character.upper()}: use your {expected}, not your {used}"
 
 
+def key_name(character: str) -> str:
+    return "Space" if character == " " else character.upper()
+
+
 def feedback_message(attribution: Attribution) -> str:
-    character, expected = attribution.keystroke.character, attribution.keystroke.expected
+    keystroke = attribution.keystroke
+    if attribution.wrong_finger:
+        return finger_advice(keystroke.target, keystroke.expected, attribution.finger)
+    if keystroke.wrong_key:
+        return f"Pressed {key_name(keystroke.character)} instead of {key_name(keystroke.target)}"
     if attribution.finger is None:
-        return f"{character.upper()}: could not see which finger you used"
-    if attribution.correct:
-        return f"{character.upper()}: correct finger"
-    return finger_advice(character, expected, attribution.finger)
+        return f"{keystroke.character.upper()}: could not see which finger you used"
+    return f"{keystroke.character.upper()}: correct finger"
 
 
 class PressAttributor:
@@ -215,12 +243,20 @@ class PressAttributor:
         return len(self._pending)
 
     def record_keystroke(
-        self, timestamp: float, character: str, position: int | None = None
+        self,
+        timestamp: float,
+        character: str,
+        position: int | None = None,
+        intended: str | None = None,
     ) -> bool:
-        if self.keyboard is None or key_position(character) is None:
+        if self.keyboard is None:
             return False
-        (expected,) = expected_fingers(character)
-        self._pending.append(Keystroke(timestamp, character, expected, position))
+        fingers = expected_fingers(character if intended is None else intended)
+        expected = next(iter(fingers)) if len(fingers) == 1 else None
+        keystroke = Keystroke(timestamp, character, expected, position, intended)
+        if not keystroke.wrong_key and key_position(character) is None:
+            return False
+        self._pending.append(keystroke)
         return True
 
     def record_snapshot(self, snapshot: LandmarkSnapshot) -> None:
@@ -232,7 +268,8 @@ class PressAttributor:
         latest = self._track.latest
         while self._pending:
             keystroke = self._pending.popleft()
-            if latest is None or keystroke.timestamp - latest > MAX_FRAME_GAP:
+            unseen = latest is None or keystroke.timestamp - latest > MAX_FRAME_GAP
+            if unseen or keystroke.wrong_key:
                 self._resolved.append(Attribution(keystroke, None))
 
     def take(self) -> list[Attribution]:

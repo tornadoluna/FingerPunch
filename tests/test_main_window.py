@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QTextCursor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QDialog, QLabel
 
@@ -32,7 +33,10 @@ def tracking_window(window, monkeypatch):
 
 def play_press(window, character, finger):
     at = 10.0 + len(window.attributions) * 100.0
+    sample = window.sample_text
+    window.sample_text = character
     window.receive_keystroke(character, at)
+    window.sample_text = sample
     for item in hands.pressing(finger, character, at):
         window.receive_landmarks(item)
 
@@ -521,6 +525,8 @@ class TestPressAttribution:
         assert report.correct == 1
 
     def test_the_space_bar_is_not_judged(self, tracking_window):
+        tracking_window.sample_text = " "
+
         tracking_window.receive_keystroke(" ", 1.0)
 
         assert tracking_window.attributor.pending == 0
@@ -550,7 +556,7 @@ class TestPressAttribution:
     def test_the_report_flushes_a_keystroke_the_camera_never_caught_up_with(
         self, tracking_window
     ):
-        tracking_window.receive_keystroke("f", 1.0)
+        tracking_window.receive_keystroke(SAMPLE[0], 1.0)
 
         report = tracking_window.finger_report()
 
@@ -647,6 +653,34 @@ class TestFingerGuide:
         monkeypatch.setattr(type(panel), "is_tracking", property(lambda panel: False))
         panel.tracking_changed.emit(False)
         assert window.guide.feedback.text() == main_window.TRACKING_HINT
+
+
+class TestCorrectedMistakes:
+    @pytest.mark.parametrize(
+        "wrong, finger", [("y", hands.LEFT_INDEX), ("r", hands.LEFT_INDEX), (" ", None)]
+    )
+    def test_fixing_a_wrong_key_keeps_both_scores_below_perfect(
+        self, tracking_window, wrong, finger
+    ):
+        tracking_window.sample_text = "try"
+        type_with(tracking_window, wrong, finger)
+        QTest.keyClick(tracking_window.input_edit, Qt.Key_Backspace)
+
+        type_with(tracking_window, "t", hands.LEFT_INDEX)
+
+        report = tracking_window.finger_report()
+        assert (report.correct, report.attributed) == (1, 2)
+        assert tracking_window.stats_worker.get_final_stats()["accuracy"] == pytest.approx(50.0)
+        assert tracking_window.guide.tally.text() == "Correct finger: 1 of 2"
+
+    def test_keys_past_the_end_of_the_sample_are_not_scored(self, tracking_window):
+        tracking_window.sample_text = "t"
+        type_text(tracking_window, "x")
+        tracking_window.input_edit.moveCursor(QTextCursor.End)
+
+        tracking_window.receive_keystroke("f", 1.0)
+
+        assert tracking_window.attributor.pending == 0
 
 
 class TestWrongFingersInTheText:

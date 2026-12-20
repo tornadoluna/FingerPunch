@@ -224,6 +224,17 @@ class TestPressFeedback:
         guide.show_press(a_press("f", LEFT_INDEX))
         assert guide.feedback.text() == "F: correct finger"
 
+    def test_a_corrected_wrong_key_still_shows_in_the_tally(self, guide):
+        wrong = Attribution(Keystroke(1.0, "u", RIGHT_INDEX, 0, "y"), RIGHT_INDEX)
+
+        guide.show_press(wrong)
+        guide.show_press(a_press("y", RIGHT_INDEX))
+
+        assert guide.tally.text() == "Correct finger: 1 of 2"
+        assert guide.feedback.text() == "Pressed U instead of Y"
+        assert styles.WARNING in guide.feedback.styleSheet()
+        assert guide.view.mistake == wrong
+
     def test_the_tally_counts_judged_presses(self, guide):
         guide.show_press(a_press("y", LEFT_INDEX))
         guide.show_press(a_press("f", LEFT_INDEX))

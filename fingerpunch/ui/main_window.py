@@ -236,7 +236,10 @@ class TypingPracticeApp(QWidget):
         if self.is_done or not self.camera_panel.is_tracking:
             return
         position = self.input_edit.textCursor().selectionStart()
-        self.attributor.record_keystroke(timestamp, character, position)
+        if position < len(self.sample_text):
+            self.attributor.record_keystroke(
+                timestamp, character, position, self.sample_text[position]
+            )
 
     def receive_keyboard(self, keyboard: KeyboardMap | None) -> None:
         self.attributor.keyboard = keyboard

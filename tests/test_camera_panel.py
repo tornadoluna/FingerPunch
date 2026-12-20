@@ -2,7 +2,7 @@ import time
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, Qt, QThread, Signal
 from PySide6.QtWidgets import QDialog
 
 from fingerpunch.camera.devices import CameraDevice
@@ -14,7 +14,9 @@ from fingerpunch.ui.camera_panel import (
     LIVE_MESSAGE,
     NO_DEVICES_MESSAGE,
     OFF_MESSAGE,
+    START_LABEL,
     STARTING_MESSAGE,
+    STOP_LABEL,
     CameraPanel,
 )
 from tests.hands import KEYBOARD
@@ -55,14 +57,14 @@ class FakeSettings:
 
 
 @pytest.fixture
-def panel(qapp):
+def panel(qapp, monkeypatch):
+    monkeypatch.setattr(camera_panel, "is_downloaded", lambda: True)
     controllers = []
 
-    def factory(device_index, resolution, track_hands=False):
+    def factory(device_index, resolution):
         controller = FakeController()
         controller.device_index = device_index
         controller.resolution = resolution
-        controller.track_hands = track_hands
         controllers.append(controller)
         return controller
 
@@ -70,6 +72,7 @@ def panel(qapp):
     widget._controllers = controllers
     widget._fake = controllers[0]
     yield widget
+    widget.shutdown()
     widget.deleteLater()
 
 
@@ -80,7 +83,7 @@ class TestStartupNaming:
 
         widget = CameraPanel(
             settings=settings,
-            controller_factory=lambda i, r, t=False: FakeController(),
+            controller_factory=lambda i, r: FakeController(),
             probe=list,
         )
 
@@ -93,7 +96,7 @@ class TestStartupNaming:
 
         widget = CameraPanel(
             settings=settings,
-            controller_factory=lambda i, r, t=False: FakeController(),
+            controller_factory=lambda i, r: FakeController(),
             probe=list,
         )
 
@@ -105,7 +108,7 @@ class TestStartupNaming:
         monkeypatch.setattr(camera_panel, "device_name", lambda index: opened.append(index) or "Cam")
 
         widget = CameraPanel(
-            controller_factory=lambda i, r, t=False: FakeController(), probe=list
+            controller_factory=lambda i, r: FakeController(), probe=list
         )
 
         assert opened == [0]
@@ -119,7 +122,7 @@ class TestDeviceSelection:
 
         widget = CameraPanel(
             settings=settings,
-            controller_factory=lambda i, r, t=False: seen.append(i) or FakeController(),
+            controller_factory=lambda i, r: seen.append(i) or FakeController(),
             probe=list,
         )
 
@@ -137,7 +140,7 @@ class TestDeviceSelection:
         assert labels == ["Camera 0", "Camera 1", "Camera 2"]
 
     def test_detecting_nothing_reports_it(self, qapp):
-        widget = CameraPanel(controller_factory=lambda i, r, t=False: FakeController(), probe=list)
+        widget = CameraPanel(controller_factory=lambda i, r: FakeController(), probe=list)
 
         widget.detect_devices()
 
@@ -156,7 +159,7 @@ class TestDeviceSelection:
         settings = FakeSettings()
         widget = CameraPanel(
             settings=settings,
-            controller_factory=lambda i, r, t=False: FakeController(),
+            controller_factory=lambda i, r: FakeController(),
             probe=lambda: [CameraDevice(i, 640, 480) for i in (0, 1)],
         )
         widget.detect_devices()
@@ -197,7 +200,7 @@ class TestDeviceSelection:
         settings = FakeSettings({"camera_device_index": 7})
         widget = CameraPanel(
             settings=settings,
-            controller_factory=lambda i, r, t=False: FakeController(),
+            controller_factory=lambda i, r: FakeController(),
             probe=lambda: [CameraDevice(i, 640, 480) for i in (0, 1)],
         )
 
@@ -220,7 +223,7 @@ class TestResolution:
 
         widget = CameraPanel(
             settings=settings,
-            controller_factory=lambda i, r, t=False: seen.append(r) or FakeController(),
+            controller_factory=lambda i, r: seen.append(r) or FakeController(),
             probe=list,
         )
 
@@ -238,7 +241,7 @@ class TestResolution:
         settings = FakeSettings()
         widget = CameraPanel(
             settings=settings,
-            controller_factory=lambda i, r, t=False: FakeController(),
+            controller_factory=lambda i, r: FakeController(),
             probe=list,
         )
 
@@ -261,7 +264,7 @@ class TestResolution:
 
         widget = CameraPanel(
             settings=settings,
-            controller_factory=lambda i, r, t=False: FakeController(),
+            controller_factory=lambda i, r: FakeController(),
             probe=list,
         )
 
@@ -275,7 +278,7 @@ class TestControllerSubstitution:
         monkeypatch.setattr(
             camera_panel,
             "_default_controller_factory",
-            lambda index, resolution, track=False: created.append(index) or FakeController(),
+            lambda index, resolution: created.append(index) or FakeController(),
         )
 
         widget = CameraPanel()
@@ -314,10 +317,29 @@ class TestEnabling:
         assert panel.preview.isVisibleTo(panel) is True
         assert panel.status.text() == STARTING_MESSAGE
 
-    def test_the_button_offers_to_disable_once_enabled(self, panel):
-        panel.toggle.setChecked(True)
+    def test_the_button_offers_to_stop_while_running(self, panel):
+        assert panel.toggle.text() == START_LABEL
 
-        assert "Disable" in panel.toggle.text()
+        panel.toggle.setChecked(True)
+        assert panel.toggle.text() == STOP_LABEL
+
+        panel.toggle.setChecked(False)
+        assert panel.toggle.text() == START_LABEL
+
+    def test_the_tracking_buttons_only_work_while_running(self, panel):
+        buttons = [panel.check_button, panel.calibrate_button]
+        assert [button.isEnabled() for button in buttons] == [False, False]
+
+        panel.toggle.setChecked(True)
+        assert [button.isEnabled() for button in buttons] == [True, True]
+
+        panel.toggle.setChecked(False)
+        assert [button.isEnabled() for button in buttons] == [False, False]
+
+    def test_clicking_the_buttons_leaves_the_cursor_in_the_text(self, panel):
+        buttons = [panel.toggle, panel.check_button, panel.calibrate_button]
+
+        assert all(button.focusPolicy() == Qt.TabFocus for button in buttons)
 
 
 class TestFrames:
@@ -396,6 +418,8 @@ class TestFailure:
         panel._fake.failed.emit("No camera found at index 0")
 
         assert panel.status.text() == "No camera found at index 0"
+        assert panel.toggle.text() == START_LABEL
+        assert panel.calibrate_button.isEnabled() is False
 
     def test_a_failure_stops_the_controller_without_recursing(self, panel):
         panel.toggle.setChecked(True)
@@ -414,47 +438,49 @@ class TestFailure:
         assert panel.status.text() == STARTING_MESSAGE
 
 
+@pytest.fixture
+def undownloaded_panel(panel, monkeypatch):
+    monkeypatch.setattr(camera_panel, "is_downloaded", lambda: False)
+    started = []
+
+    def start():
+        started.append(1)
+        panel.toggle.setEnabled(False)
+        panel._download = object()
+        panel._download_thread = FakeThread()
+
+    monkeypatch.setattr(panel, "_start_model_download", start)
+    panel.downloads = started
+    return panel
+
+
+class FakeThread:
+    def quit(self):
+        return None
+
+    def wait(self):
+        return True
+
+
 class TestHandTracking:
-    def test_tracking_is_off_by_default(self, panel):
-        assert panel.track_hands is False
-        assert panel.track_checkbox.isChecked() is False
-        assert panel._controllers[0].track_hands is False
-
-    def test_enabling_tracking_rebuilds_the_controller_with_it_on(self, panel, monkeypatch):
-        monkeypatch.setattr(camera_panel, "is_downloaded", lambda: True)
-
-        panel.track_checkbox.setChecked(True)
-
-        assert panel.track_hands is True
-        assert panel._controllers[-1].track_hands is True
-
-    def test_enabling_tracking_fetches_the_model(self, panel, monkeypatch):
-        calls = []
-        monkeypatch.setattr(camera_panel, "is_downloaded", lambda: calls.append(1) or True)
-
-        panel.track_checkbox.setChecked(True)
-
-        assert calls == [1]
-
-    def test_a_cached_model_starts_tracking_without_downloading(self, panel, monkeypatch):
+    def test_a_cached_model_starts_the_camera_without_downloading(self, panel, monkeypatch):
         started = []
-        monkeypatch.setattr(camera_panel, "is_downloaded", lambda: True)
         monkeypatch.setattr(panel, "_start_model_download", lambda: started.append(1))
 
-        panel.track_checkbox.setChecked(True)
+        panel.toggle.setChecked(True)
 
         assert started == []
-        assert panel.track_hands is True
+        assert panel._fake.started == 1
 
-    def test_a_missing_model_is_downloaded_before_tracking_starts(self, panel, monkeypatch):
-        started = []
-        monkeypatch.setattr(camera_panel, "is_downloaded", lambda: False)
-        monkeypatch.setattr(panel, "_start_model_download", lambda: started.append(1))
+    def test_a_missing_model_is_downloaded_before_the_camera_starts(self, undownloaded_panel):
+        panel = undownloaded_panel
 
-        panel.track_checkbox.setChecked(True)
+        panel.toggle.setChecked(True)
 
-        assert started == [1]
-        assert panel.track_hands is False
+        assert panel.downloads == [1]
+        assert panel._fake.started == 0
+        assert panel.is_tracking is False
+        assert panel.calibrate_button.isEnabled() is False
         assert panel.status.text() == camera_panel.PREPARING_TRACKING_MESSAGE
 
     def test_download_progress_is_reported(self, panel):
@@ -462,49 +488,71 @@ class TestHandTracking:
 
         assert "42%" in panel.status.text()
 
-    def test_a_finished_download_turns_tracking_on(self, panel):
+    def test_a_finished_download_starts_the_camera(self, undownloaded_panel):
+        panel = undownloaded_panel
+        panel.toggle.setChecked(True)
+
         panel._on_download_finished()
 
-        assert panel.track_hands is True
-        assert panel.track_checkbox.isEnabled() is True
+        assert panel._fake.started == 1
+        assert panel.is_tracking is True
+        assert panel.toggle.isEnabled() is True
+        assert panel.status.text() == STARTING_MESSAGE
 
-    def test_a_failed_download_turns_tracking_back_off(self, panel, monkeypatch):
-        monkeypatch.setattr(camera_panel, "is_downloaded", lambda: False)
-        panel.track_checkbox.setChecked(True)
+    def test_a_failed_download_switches_back_off_and_says_why(self, undownloaded_panel):
+        panel = undownloaded_panel
+        panel.toggle.setChecked(True)
 
         panel._on_download_failed("no network")
 
-        assert panel.track_hands is False
-        assert panel.track_checkbox.isChecked() is False
-        assert panel.track_checkbox.isEnabled() is True
+        assert panel._fake.started == 0
+        assert panel.toggle.isChecked() is False
+        assert panel.toggle.isEnabled() is True
+        assert panel.toggle.text() == START_LABEL
         assert panel.status.text() == "no network"
 
-    def test_enabling_tracking_with_the_camera_off_says_what_to_do_next(self, panel, monkeypatch):
-        monkeypatch.setattr(camera_panel, "is_downloaded", lambda: True)
+    @pytest.mark.parametrize("error", [None, "no network"])
+    def test_the_download_runs_on_its_own_thread(self, panel, qapp, monkeypatch, error):
+        threads = []
 
-        panel.track_checkbox.setChecked(True)
+        class Download(QObject):
+            progress = Signal(int)
+            finished = Signal()
+            failed = Signal(str)
 
-        assert panel.track_hands is True
-        assert panel.status.text() == camera_panel.TRACKING_READY_MESSAGE
+            def run(self):
+                threads.append(QThread.currentThread())
+                self.progress.emit(50)
+                if error is None:
+                    self.finished.emit()
+                else:
+                    self.failed.emit(error)
 
-    def test_disabling_tracking_with_the_camera_off_returns_to_the_off_message(
-        self, panel, monkeypatch
-    ):
-        monkeypatch.setattr(camera_panel, "is_downloaded", lambda: True)
-        panel.track_checkbox.setChecked(True)
+        monkeypatch.setattr(camera_panel, "is_downloaded", lambda: False)
+        monkeypatch.setattr(camera_panel, "ModelDownload", Download)
 
-        panel.track_checkbox.setChecked(False)
+        panel.toggle.setChecked(True)
+        assert panel.toggle.isEnabled() is False
+        deadline = time.monotonic() + 5
+        while panel._download is not None and time.monotonic() < deadline:
+            qapp.processEvents()
 
-        assert panel.status.text() == camera_panel.OFF_MESSAGE
+        assert len(threads) == 1
+        assert threads[0] is not qapp.thread()
+        assert panel._fake.started == (1 if error is None else 0)
+        assert panel.is_enabled is (error is None)
 
-    def test_disabling_tracking_rebuilds_without_it(self, panel, monkeypatch):
-        monkeypatch.setattr(camera_panel, "is_downloaded", lambda: True)
-        panel.track_checkbox.setChecked(True)
+    def test_choosing_a_camera_during_the_download_starts_that_one(self, undownloaded_panel):
+        panel = undownloaded_panel
+        panel.toggle.setChecked(True)
 
-        panel.track_checkbox.setChecked(False)
+        panel._select_device(2)
+        assert panel.downloads == [1]
+        panel._on_download_finished()
 
-        assert panel.track_hands is False
-        assert panel._controllers[-1].track_hands is False
+        assert panel._controllers[0].started == 0
+        assert panel._controllers[-1].device_index == 2
+        assert panel._controllers[-1].started == 1
 
     def test_landmarks_are_kept_for_the_next_frame(self, panel):
         snapshot = LandmarkSnapshot(1.0, ())
@@ -513,62 +561,39 @@ class TestHandTracking:
 
         assert panel._landmarks is snapshot
 
-    def test_landmarks_are_discarded_when_tracking_is_switched(self, panel, monkeypatch):
-        monkeypatch.setattr(camera_panel, "is_downloaded", lambda: True)
+    def test_landmarks_from_the_last_run_are_not_drawn_on_the_next(self, panel):
         panel._landmarks = LandmarkSnapshot(1.0, ())
 
-        panel.track_checkbox.setChecked(True)
+        panel.toggle.setChecked(True)
 
         assert panel._landmarks is None
 
-    def test_the_overlay_is_only_drawn_when_tracking(self, panel, monkeypatch):
+    def test_the_overlay_waits_for_the_first_landmarks(self, panel, monkeypatch):
         drawn = []
         monkeypatch.setattr(camera_panel, "draw_hands", lambda img, snap: drawn.append(1) or img)
         panel.toggle.setChecked(True)
-        panel._landmarks = LandmarkSnapshot(1.0, ())
 
         panel._fake.frame_ready.emit(a_frame())
-
         assert drawn == []
 
-    def test_the_overlay_is_drawn_once_tracking_is_on(self, panel, monkeypatch):
-        monkeypatch.setattr(camera_panel, "is_downloaded", lambda: True)
-        drawn = []
-        monkeypatch.setattr(camera_panel, "draw_hands", lambda img, snap: drawn.append(1) or img)
-        panel.track_checkbox.setChecked(True)
-        panel.toggle.setChecked(True)
         panel._landmarks = LandmarkSnapshot(1.0, ())
-
-        panel._controllers[-1].frame_ready.emit(a_frame())
-
+        panel._fake.frame_ready.emit(a_frame())
         assert drawn == [1]
 
 
 class TestPositioningCheck:
-    def _ready(self, panel, monkeypatch):
-        monkeypatch.setattr(camera_panel, "is_downloaded", lambda: True)
-        panel.track_checkbox.setChecked(True)
+    def _ready(self, panel):
         panel.toggle.setChecked(True)
         return panel._controllers[-1]
 
-    def test_it_refuses_without_tracking(self, panel):
-        panel.toggle.setChecked(True)
-
+    def test_it_does_nothing_while_tracking_is_off(self, panel):
         panel.check_positioning()
 
         assert panel._collecting is None
-        assert panel.status.text() == camera_panel.CHECK_NEEDS_TRACKING
+        assert panel.status.text() == OFF_MESSAGE
 
-    def test_it_refuses_without_the_camera(self, panel, monkeypatch):
-        monkeypatch.setattr(camera_panel, "is_downloaded", lambda: True)
-        panel.track_checkbox.setChecked(True)
-
-        panel.check_positioning()
-
-        assert panel._collecting is None
-
-    def test_starting_a_check_collects_landmarks(self, panel, monkeypatch):
-        controller = self._ready(panel, monkeypatch)
+    def test_starting_a_check_collects_landmarks(self, panel):
+        controller = self._ready(panel)
 
         panel.check_positioning()
         controller.landmarks_ready.emit(LandmarkSnapshot(1.0, ()))
@@ -576,23 +601,23 @@ class TestPositioningCheck:
 
         assert len(panel._collecting) == 2
 
-    def test_the_button_is_disabled_while_checking(self, panel, monkeypatch):
-        self._ready(panel, monkeypatch)
+    def test_the_button_is_disabled_while_checking(self, panel):
+        self._ready(panel)
 
         panel.check_positioning()
 
         assert panel.check_button.isEnabled() is False
 
-    def test_live_frames_do_not_overwrite_the_checking_message(self, panel, monkeypatch):
-        controller = self._ready(panel, monkeypatch)
+    def test_live_frames_do_not_overwrite_the_checking_message(self, panel):
+        controller = self._ready(panel)
         panel.check_positioning()
 
         controller.frame_ready.emit(a_frame())
 
         assert panel.status.text() == camera_panel.CHECKING_MESSAGE
 
-    def test_the_report_survives_further_frames(self, panel, monkeypatch):
-        controller = self._ready(panel, monkeypatch)
+    def test_the_report_survives_further_frames(self, panel):
+        controller = self._ready(panel)
         panel.check_positioning()
         panel._finish_check()
         reported = panel.status.text()
@@ -601,8 +626,8 @@ class TestPositioningCheck:
 
         assert panel.status.text() == reported
 
-    def test_finishing_reports_and_re_enables_the_button(self, panel, monkeypatch):
-        self._ready(panel, monkeypatch)
+    def test_finishing_reports_and_re_enables_the_button(self, panel):
+        self._ready(panel)
         panel.check_positioning()
 
         panel._finish_check()
@@ -611,8 +636,17 @@ class TestPositioningCheck:
         assert panel.check_button.isEnabled() is True
         assert panel.status.text() == camera_panel.NO_FRAMES_REPORT
 
-    def test_the_report_is_emitted(self, panel, monkeypatch):
-        self._ready(panel, monkeypatch)
+    def test_a_check_that_outlives_tracking_leaves_the_button_off(self, panel):
+        self._ready(panel)
+        panel.check_positioning()
+        panel.toggle.setChecked(False)
+
+        panel._finish_check()
+
+        assert panel.check_button.isEnabled() is False
+
+    def test_the_report_is_emitted(self, panel):
+        self._ready(panel)
         reports = []
         panel.positioning_checked.connect(reports.append)
         panel.check_positioning()
@@ -622,8 +656,8 @@ class TestPositioningCheck:
         assert len(reports) == 1
         assert reports[0].ok is False
 
-    def test_changing_a_setting_releases_the_held_status(self, panel, monkeypatch):
-        controller = self._ready(panel, monkeypatch)
+    def test_changing_a_setting_releases_the_held_status(self, panel):
+        controller = self._ready(panel)
         panel.check_positioning()
         panel._finish_check()
 
@@ -634,8 +668,8 @@ class TestPositioningCheck:
         assert panel.status.text() == LIVE_MESSAGE
         assert controller is not None
 
-    def test_shutdown_abandons_a_running_check(self, panel, monkeypatch):
-        self._ready(panel, monkeypatch)
+    def test_shutdown_abandons_a_running_check(self, panel):
+        self._ready(panel)
         panel.check_positioning()
 
         panel.shutdown()
@@ -713,14 +747,7 @@ class TestTrackingState:
     def test_tracking_is_off_before_anything_is_enabled(self, panel):
         assert panel.is_tracking is False
 
-    def test_tracking_needs_the_camera_as_well_as_the_checkbox(self, panel):
-        panel._apply_tracking(True)
-
-        assert panel.track_hands is True
-        assert panel.is_tracking is False
-
-    def test_tracking_is_live_with_both_switched_on(self, panel):
-        panel._apply_tracking(True)
+    def test_tracking_is_live_once_started(self, panel):
         panel.toggle.setChecked(True)
 
         assert panel.is_tracking is True
@@ -741,14 +768,6 @@ class TestFeedbackLine:
         panel.set_feedback("'f': left index", camera_panel.styles.SUCCESS)
 
         panel.toggle.setChecked(False)
-
-        assert panel.feedback.text() == ""
-
-    def test_it_clears_when_tracking_is_switched_off(self, panel):
-        panel._apply_tracking(True)
-        panel.set_feedback("'f': left index", camera_panel.styles.SUCCESS)
-
-        panel._apply_tracking(False)
 
         assert panel.feedback.text() == ""
 
@@ -799,14 +818,6 @@ class TestRedundantChangesDoNothing:
 
         assert panel.device_index == before
 
-    def test_ticking_track_hands_when_it_is_already_on_does_nothing(self, panel):
-        panel._apply_tracking(True)
-        before = len(panel._controllers)
-
-        panel._on_track_toggled(True)
-
-        assert len(panel._controllers) == before
-
 
 class TestSelectingAnUnlistedDevice:
     def test_the_device_is_added_to_the_dropdown(self, panel):
@@ -827,41 +838,135 @@ class TestSelectingAnUnlistedDevice:
 
 class FakeCalibration(QDialog):
     outcome = QDialog.Accepted
+    opened = 0
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.keyboard = KEYBOARD
         self.snapshots = []
+        self.pictures = []
 
     def receive_landmarks(self, snapshot):
         self.snapshots.append(snapshot)
 
+    def show_preview(self, picture):
+        self.pictures.append(picture)
+
     def exec(self):
+        type(self).opened += 1
         panel = self.parent()
         panel._controller.landmarks_ready.emit(LandmarkSnapshot(1.0, ()))
+        panel._controller.frame_ready.emit(a_frame(320, 180))
         assert len(self.snapshots) == 1
+        assert len(self.pictures) == 1
         return self.outcome
 
 
 @pytest.fixture
 def tracking_panel(panel, monkeypatch):
+    monkeypatch.setattr(FakeCalibration, "opened", 0)
     monkeypatch.setattr(camera_panel, "CalibrationDialog", FakeCalibration)
-    panel._apply_tracking(True)
     panel.toggle.setChecked(True)
     return panel
 
 
-class TestCalibratingKeys:
-    def test_it_needs_live_tracking(self, panel):
-        panel.calibrate_button.click()
+def see_hands(panel, qapp):
+    panel._controller.landmarks_ready.emit(LandmarkSnapshot(1.0, ()))
+    qapp.processEvents()
 
-        assert panel.status.text() == camera_panel.CHECK_NEEDS_TRACKING
-        assert panel.keyboard is None
 
-    def test_tracking_without_a_calibration_says_what_to_do(self, tracking_panel):
+class TestCalibrationOpensByItself:
+    def test_one_click_leads_to_a_calibrated_keyboard(self, tracking_panel, qapp):
+        assert FakeCalibration.opened == 0
+
+        see_hands(tracking_panel, qapp)
+
+        assert FakeCalibration.opened == 1
+        assert tracking_panel.keyboard == KEYBOARD
+
+    def test_cancelling_keeps_tracking_and_does_not_ask_again(
+        self, tracking_panel, qapp, monkeypatch
+    ):
+        monkeypatch.setattr(FakeCalibration, "outcome", QDialog.Rejected)
+
+        see_hands(tracking_panel, qapp)
+        see_hands(tracking_panel, qapp)
+
+        assert FakeCalibration.opened == 1
+        assert tracking_panel.is_tracking is True
+        assert tracking_panel.feedback.text() == camera_panel.CALIBRATE_HINT
+
+    def test_the_next_start_asks_again_after_a_cancel(self, tracking_panel, qapp, monkeypatch):
+        monkeypatch.setattr(FakeCalibration, "outcome", QDialog.Rejected)
+        see_hands(tracking_panel, qapp)
+
+        tracking_panel.toggle.setChecked(False)
+        tracking_panel.toggle.setChecked(True)
+        see_hands(tracking_panel, qapp)
+
+        assert FakeCalibration.opened == 2
+
+    def test_a_calibrated_keyboard_is_not_asked_for_again(self, tracking_panel, qapp):
+        see_hands(tracking_panel, qapp)
+
+        tracking_panel.toggle.setChecked(False)
+        tracking_panel.toggle.setChecked(True)
+        see_hands(tracking_panel, qapp)
+
+        assert FakeCalibration.opened == 1
+
+    def test_changing_the_camera_asks_again(self, tracking_panel, qapp):
+        see_hands(tracking_panel, qapp)
+
+        tracking_panel._select_device(2)
+        see_hands(tracking_panel, qapp)
+
+        assert FakeCalibration.opened == 2
+
+    def test_stopping_before_it_opens_cancels_it(self, tracking_panel, qapp):
         tracking_panel._controller.landmarks_ready.emit(LandmarkSnapshot(1.0, ()))
 
-        assert tracking_panel.feedback.text() == camera_panel.CALIBRATE_HINT
+        tracking_panel.toggle.setChecked(False)
+        qapp.processEvents()
+
+        assert FakeCalibration.opened == 0
+
+    def test_switching_camera_before_it_opens_waits_for_the_new_one(self, tracking_panel, qapp):
+        tracking_panel._controller.landmarks_ready.emit(LandmarkSnapshot(1.0, ()))
+
+        tracking_panel._select_device(2)
+        qapp.processEvents()
+        assert FakeCalibration.opened == 0
+
+        see_hands(tracking_panel, qapp)
+        assert FakeCalibration.opened == 1
+
+    def test_calibrating_by_hand_first_means_it_does_not_open_twice(self, tracking_panel, qapp):
+        tracking_panel._controller.landmarks_ready.emit(LandmarkSnapshot(1.0, ()))
+        tracking_panel.calibrate_button.click()
+
+        qapp.processEvents()
+
+        assert FakeCalibration.opened == 1
+
+    def test_shutting_down_before_it_opens_cancels_it(self, tracking_panel, qapp):
+        tracking_panel._controller.landmarks_ready.emit(LandmarkSnapshot(1.0, ()))
+
+        tracking_panel.shutdown()
+        qapp.processEvents()
+
+        assert FakeCalibration.opened == 0
+
+
+class TestCalibratingKeys:
+    def test_it_does_nothing_while_tracking_is_off(self, panel, monkeypatch):
+        monkeypatch.setattr(FakeCalibration, "opened", 0)
+        monkeypatch.setattr(camera_panel, "CalibrationDialog", FakeCalibration)
+
+        panel.calibrate_keys()
+
+        assert FakeCalibration.opened == 0
+        assert panel.keyboard is None
 
     def test_a_finished_calibration_is_announced(self, tracking_panel):
         seen = []

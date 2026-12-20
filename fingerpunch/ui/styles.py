@@ -130,6 +130,7 @@ def secondary_button_style(min_width: int = 100) -> str:
         }}
         QPushButton:hover {{ background-color: {BG_SURFACE_HOVER}; border-color: {ACCENT}; }}
         QPushButton:pressed {{ background-color: {BG_SURFACE}; }}
+        QPushButton:disabled {{ color: {TEXT_MUTED}; border-color: {BORDER}; }}
     """
 
 

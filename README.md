@@ -39,7 +39,7 @@ As someone who developed the inefficient habit of "fingerpunching" - typing with
 - Reset Functionality: "Try Again" and "New Text" options
 - Text Customization: Adjustable word count (10-500 words)
 - Professional UI: Modern, responsive design with dynamic resizing
-- Automated Testing: 843 pytest tests with 99% coverage, enforced in CI (see Testing & Quality below)
+- Automated Testing: 853 pytest tests with 99% coverage, enforced in CI (see Testing & Quality below)
 - Data Persistence: SQLite database for session history and progress tracking
 - History Viewer: View past sessions with detailed statistics and trends
 - Performance Charts: Visual graphs showing WPM and accuracy progress over time
@@ -180,18 +180,18 @@ to the path above to keep your history.
 3. Summary statistics show your overall progress and best performances
 
 ### Choosing a Camera
-The camera is off by default. Enable it in the CAMERA panel, and if the wrong
-input is used, press **Detect** to list the cameras attached to the machine and
+The camera is off by default and only runs while finger tracking is on. If the
+wrong input is used, press **Detect** to list the cameras attached to the machine and
 pick one from the dropdown. On Linux each entry is named after the hardware, so
 a plugged-in webcam appears as "C505 HD Webcam" rather than an index, and the
 saved camera keeps its name across restarts without needing to detect again. Elsewhere entries fall back to "Camera 0 (1280x720)". The choice is saved
 and reused next time, so plugging in a webcam only needs sorting out once.
 
-Tick **Track hands** to draw a live skeleton over the preview. The first time,
-a 7.8 MB hand landmark model is downloaded from Google's model store and cached
-beside the database; the download runs in the background with progress shown,
-and after that it is used offline. Tracking runs on the camera
-thread, not the interface thread.
+**Start Finger Tracking** turns on the camera and draws a live skeleton of your
+hands over the preview. The first time, a 7.8 MB hand landmark model is
+downloaded from Google's model store and cached beside the database; the
+download runs in the background with progress shown, and after that it is used
+offline. Tracking runs on the camera thread, not the interface thread.
 
 **Check Positioning** samples a few seconds of tracking and says what is wrong
 in words: which hand is missing, which edge your fingers are leaving, whether
@@ -215,9 +215,10 @@ driver's own format if they come back damaged. That fallback is limited to
 slow to follow typing.
 
 ### Finger Feedback While You Type
-1. Enable the camera and tick **Track hands**.
-2. Press **Calibrate Keys** and press the 12 keys it shows, using the index
-   finger it names for each one.
+1. Press **Start Finger Tracking**. The camera comes on and calibration opens by
+   itself.
+2. Press the 12 keys it shows, using the index finger it names for each one. It
+   shows the camera picture and says when a hand is out of view.
 3. Start typing. The line under the preview names the key and the finger, in
    green when it was the right one and amber when it was not, for example
    `'y': used left index, expected right index`.
@@ -230,7 +231,8 @@ have been used is almost as close as the nearest one, or no finger is close to
 the key, it says it could not tell. Those presses are reported as "Presses Not
 Seen" rather than scored as mistakes.
 
-Calibrate again whenever the camera, keyboard or laptop moves. The calibration
+If you cancel, tracking stays on and **Calibrate Keys** opens it again. Use the
+same button whenever the camera, keyboard or laptop moves. The calibration
 is forgotten when the app closes, and when the camera or resolution changes.
 
 Only letters and `;` `,` `.` `/` are judged. The space bar is not, because
@@ -345,7 +347,7 @@ FingerPunch/
 - fingerpunch/ui/styles.py: 96%
 - fingerpunch/text_generator.py: 95%
 - fingerpunch/camera/model.py: 88%
-- Overall: 99% across 843 automated tests
+- Overall: 99% across 853 automated tests
 
 CI fails if overall coverage drops below 90%. Qt tests run against a real
 widget on the offscreen platform rather than against mocks, so they exercise

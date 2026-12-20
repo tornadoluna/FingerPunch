@@ -476,6 +476,16 @@ class TestPressAttribution:
 
         assert tracking_window.attributor.pending == 0
 
+    def test_calibrating_puts_the_cursor_back_in_the_text(self, tracking_window, monkeypatch):
+        focused = []
+        monkeypatch.setattr(tracking_window.input_edit, "setFocus", lambda: focused.append(1))
+
+        tracking_window.camera_panel.keyboard_changed.emit(None)
+        assert focused == []
+
+        tracking_window.camera_panel.keyboard_changed.emit(hands.KEYBOARD)
+        assert focused == [1]
+
     def test_resetting_keeps_the_calibration(self, tracking_window):
         tracking_window.reset_practice()
 

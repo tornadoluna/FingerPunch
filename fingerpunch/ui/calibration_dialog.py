@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QFont, QPixmap
 from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 from fingerpunch.camera.attribution import KeyboardCalibrator, calibration_finger
 from fingerpunch.camera.keyboard import KeyboardMap
 from fingerpunch.camera.landmarks import LandmarkSnapshot
+from fingerpunch.finger_map import Hand
 from fingerpunch.ui import styles
 from fingerpunch.ui.widgets import TypingInput
 
@@ -22,6 +23,8 @@ INSTRUCTION = (
     "Press each key as it appears, using the index finger named below it. Keep both"
     " hands in view of the camera."
 )
+WAITING_MESSAGE = "Waiting for the camera..."
+BOTH_HANDS_MESSAGE = "Both hands are in view"
 FAILED_MESSAGE = (
     "The key positions did not line up. Check that the camera can see your fingertips"
     " and knuckles, then start over."
@@ -33,6 +36,7 @@ class CalibrationDialog(QDialog):
         super().__init__(parent)
         self._keys = keys
         self._calibrator = KeyboardCalibrator(keys)
+        self._visible: frozenset[Hand] = frozenset()
         self.keyboard: KeyboardMap | None = None
 
         self.setWindowTitle("Calibrate Keys")
@@ -42,6 +46,9 @@ class CalibrationDialog(QDialog):
 
         self.instruction = self._label(12, styles.TEXT_SECONDARY)
         self.instruction.setText(INSTRUCTION)
+        self.preview = self._label(11, styles.TEXT_MUTED)
+        self.hands = self._label(12, styles.TEXT_MUTED, QFont.Weight.DemiBold)
+        self.hands.setText(WAITING_MESSAGE)
         self.key = self._label(40, styles.TEXT_PRIMARY, QFont.Weight.Bold)
         self.finger = self._label(16, styles.ACCENT, QFont.Weight.DemiBold)
         self.progress = self._label(11, styles.TEXT_MUTED)
@@ -68,6 +75,8 @@ class CalibrationDialog(QDialog):
         layout.setSpacing(14)
         layout.setContentsMargins(24, 24, 24, 24)
         layout.addWidget(self.instruction)
+        layout.addWidget(self.preview)
+        layout.addWidget(self.hands)
         layout.addWidget(self.key)
         layout.addWidget(self.finger)
         layout.addWidget(self.progress)
@@ -110,10 +119,27 @@ class CalibrationDialog(QDialog):
         self.progress.setText(f"Key {self._calibrator.position + 1} of {len(self._keys)}")
 
     def receive_key(self, character: str, timestamp: float) -> None:
+        target = self._calibrator.target
+        if target is None or calibration_finger(target).hand not in self._visible:
+            return
         if self._calibrator.record_keystroke(timestamp, character):
             self._show_target()
 
+    def show_preview(self, picture: QPixmap) -> None:
+        self.preview.setPixmap(picture)
+
+    def _show_hands(self, visible: frozenset[Hand]) -> None:
+        self._visible = visible
+        missing = [hand.value for hand in Hand if hand not in visible]
+        if missing:
+            self.hands.setText(f"Move your {' and '.join(missing)} hand into view")
+            self.hands.setStyleSheet(styles.label_style(styles.WARNING))
+        else:
+            self.hands.setText(BOTH_HANDS_MESSAGE)
+            self.hands.setStyleSheet(styles.label_style(styles.SUCCESS))
+
     def receive_landmarks(self, snapshot: LandmarkSnapshot) -> None:
+        self._show_hands(frozenset(hand.hand for hand in snapshot.hands))
         if self._calibrator.is_finished:
             return
         self._calibrator.record_snapshot(snapshot)

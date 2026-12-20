@@ -247,6 +247,8 @@ class TypingPracticeApp(QWidget):
 
     def receive_keyboard(self, keyboard: KeyboardMap | None) -> None:
         self.attributor.keyboard = keyboard
+        if keyboard is not None:
+            self.input_edit.setFocus()
 
     def receive_landmarks(self, snapshot: LandmarkSnapshot) -> None:
         self.attributor.record_snapshot(snapshot)

@@ -6,8 +6,8 @@ from collections.abc import Callable
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QFont, QPixmap
 from PySide6.QtWidgets import (
-    QCheckBox,
     QComboBox,
+    QDialog,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -27,6 +27,7 @@ from fingerpunch.camera.devices import (
     saved_resolution,
 )
 from fingerpunch.camera.image import frame_to_image
+from fingerpunch.camera.keyboard import KeyboardMap
 from fingerpunch.camera.landmarks import LandmarkSnapshot
 from fingerpunch.camera.model import ModelDownload, ensure_model, is_downloaded
 from fingerpunch.camera.overlay import draw_hands
@@ -34,6 +35,7 @@ from fingerpunch.camera.positioning import NO_FRAMES, SAMPLE_SECONDS, evaluate
 from fingerpunch.camera.source import Frame, OpenCVCamera
 from fingerpunch.camera.worker import CameraController
 from fingerpunch.ui import styles
+from fingerpunch.ui.calibration_dialog import CalibrationDialog
 
 logger = logging.getLogger(__name__)
 
@@ -45,30 +47,36 @@ def _default_detector_factory() -> object:
 
 
 def _default_controller_factory(
-    device_index: int, resolution: tuple[int, int], track_hands: bool = False
+    device_index: int, resolution: tuple[int, int]
 ) -> CameraController:
     return CameraController(
         source_factory=lambda: OpenCVCamera(device_index, resolution),
-        detector_factory=_default_detector_factory if track_hands else None,
+        detector_factory=_default_detector_factory,
     )
+
 
 PREVIEW_WIDTH = 288
 PREVIEW_HEIGHT = 162
-OFF_MESSAGE = "Camera off"
+START_LABEL = "Start Finger Tracking"
+STOP_LABEL = "Stop Finger Tracking"
+OFF_MESSAGE = "Finger tracking is off"
 STARTING_MESSAGE = "Starting the camera..."
-LIVE_MESSAGE = "Camera live"
+LIVE_MESSAGE = "Finger tracking is on"
 NO_DEVICES_MESSAGE = "No cameras detected"
 PREPARING_TRACKING_MESSAGE = "Preparing hand tracking..."
 CHECKING_MESSAGE = "Checking positioning, hold your hands over the keyboard..."
-CHECK_NEEDS_TRACKING = "Turn on Track hands first."
-TRACKING_READY_MESSAGE = "Hand tracking ready. Enable the camera to start."
+CALIBRATE_HINT = "Press Calibrate Keys to get finger feedback."
+CALIBRATED_MESSAGE = "Keys calibrated. Start typing."
 DOWNLOADING_MESSAGE = "Downloading the hand tracking model ({percent}%)..."
 NO_FRAMES_REPORT = NO_FRAMES
 
 
 class CameraPanel(QGroupBox):
     frame_ready = Signal(object)
+    landmarks_ready = Signal(object)
     positioning_checked = Signal(object)
+    keyboard_changed = Signal(object)
+    preview_changed = Signal(QPixmap)
 
     def __init__(
         self,
@@ -85,24 +93,23 @@ class CameraPanel(QGroupBox):
         self._controller_factory = controller_factory
         self.device_index = saved_device_index(settings)
         self.resolution = saved_resolution(settings)
-        self.track_hands = False
         self._landmarks: LandmarkSnapshot | None = None
         self._collecting: list[LandmarkSnapshot] | None = None
+        self.keyboard: KeyboardMap | None = None
         self._status_held = False
         self._download_thread: QThread | None = None
         self._download: ModelDownload | None = None
+        self._calibration_offered = False
+        self._calibration_timer = QTimer(self)
+        self._calibration_timer.setSingleShot(True)
+        self._calibration_timer.timeout.connect(self._offer_calibration)
         self._check_timer = QTimer(self)
         self._check_timer.setSingleShot(True)
         self._check_timer.timeout.connect(self._finish_check)
         self.setFont(styles.ui_font(11, QFont.Weight.DemiBold))
         self.setStyleSheet(styles.panel_style())
 
-        self._controller = self._controller_factory(
-            self.device_index, self.resolution, self.track_hands
-        )
-        self._controller.frame_ready.connect(self._on_frame)
-        self._controller.landmarks_ready.connect(self._on_landmarks)
-        self._controller.failed.connect(self._on_failed)
+        self._controller = self._connect_controller()
 
         self.preview = QLabel()
         self.preview.setFixedSize(PREVIEW_WIDTH, PREVIEW_HEIGHT)
@@ -113,13 +120,25 @@ class CameraPanel(QGroupBox):
         )
         self.preview.hide()
 
+        self.feedback = QLabel("")
+        self.feedback.setFont(styles.ui_font(12, QFont.Weight.DemiBold))
+        self.feedback.setStyleSheet(styles.label_style(styles.TEXT_MUTED))
+        self.feedback.setFixedWidth(PREVIEW_WIDTH)
+        self.feedback.setWordWrap(True)
+
+        preview_column = QVBoxLayout()
+        preview_column.setSpacing(10)
+        preview_column.addWidget(self.preview)
+        preview_column.addWidget(self.feedback)
+        preview_column.addStretch()
+
         controls = self._build_controls()
         controls.addStretch()
 
         layout = QHBoxLayout()
         layout.setContentsMargins(16, 20, 16, 16)
         layout.setSpacing(16)
-        layout.addWidget(self.preview, alignment=Qt.AlignTop)
+        layout.addLayout(preview_column)
         layout.addLayout(controls, stretch=1)
 
         self.setLayout(layout)
@@ -131,10 +150,11 @@ class CameraPanel(QGroupBox):
         top = QHBoxLayout()
         top.setSpacing(12)
 
-        self.toggle = QPushButton("Enable Camera")
+        self.toggle = QPushButton(START_LABEL)
+        self.toggle.setFocusPolicy(Qt.TabFocus)
         self.toggle.setCheckable(True)
         self.toggle.setFont(styles.ui_font(12, QFont.Weight.DemiBold))
-        self.toggle.setStyleSheet(styles.secondary_button_style(min_width=150))
+        self.toggle.setStyleSheet(styles.primary_button_style(min_width=170))
         self.toggle.toggled.connect(self._on_toggled)
         top.addWidget(self.toggle)
 
@@ -176,25 +196,28 @@ class CameraPanel(QGroupBox):
             self.resolution_combo.setCurrentIndex(RESOLUTION_CHOICES.index(self.resolution))
         self.resolution_combo.currentIndexChanged.connect(self._on_resolution_changed)
         resolution_row.addWidget(self.resolution_combo)
+        resolution_row.addStretch()
+        column.addLayout(resolution_row)
+
         self.check_button = QPushButton("Check Positioning")
         self.check_button.setFont(styles.ui_font(12, QFont.Weight.DemiBold))
         self.check_button.setStyleSheet(styles.secondary_button_style(min_width=150))
+        self.check_button.setFocusPolicy(Qt.TabFocus)
+        self.check_button.setEnabled(False)
         self.check_button.clicked.connect(self.check_positioning)
-
-        self.track_checkbox = QCheckBox("Track hands")
-        self.track_checkbox.setFont(styles.ui_font(12))
-        self.track_checkbox.setStyleSheet(styles.checkbox_style())
-        self.track_checkbox.toggled.connect(self._on_track_toggled)
-        resolution_row.addSpacing(18)
-        resolution_row.addWidget(self.track_checkbox)
-
-        resolution_row.addStretch()
-        column.addLayout(resolution_row)
 
         check_row = QHBoxLayout()
         check_row.setSpacing(8)
         check_row.addWidget(self._field_label("", width=72))
         check_row.addWidget(self.check_button)
+
+        self.calibrate_button = QPushButton("Calibrate Keys")
+        self.calibrate_button.setFont(styles.ui_font(12, QFont.Weight.DemiBold))
+        self.calibrate_button.setStyleSheet(styles.secondary_button_style(min_width=120))
+        self.calibrate_button.setFocusPolicy(Qt.TabFocus)
+        self.calibrate_button.setEnabled(False)
+        self.calibrate_button.clicked.connect(self.calibrate_keys)
+        check_row.addWidget(self.calibrate_button)
         check_row.addStretch()
         column.addLayout(check_row)
 
@@ -217,6 +240,17 @@ class CameraPanel(QGroupBox):
     def is_enabled(self) -> bool:
         return self.toggle.isChecked()
 
+    @property
+    def is_tracking(self) -> bool:
+        return self.toggle.isChecked() and self._download is None
+
+    def set_feedback(self, message: str, color: str) -> None:
+        self.feedback.setText(message)
+        self.feedback.setStyleSheet(styles.label_style(color))
+
+    def clear_feedback(self) -> None:
+        self.set_feedback("", styles.TEXT_MUTED)
+
     def detect_devices(self) -> None:
         found = self._probe()
         if not found:
@@ -236,30 +270,8 @@ class CameraPanel(QGroupBox):
 
         self._set_status(f"Found {len(found)} camera(s)", styles.TEXT_SECONDARY)
 
-    def _on_track_toggled(self, enabled: bool) -> None:
-        self._release_status()
-        if enabled == self.track_hands:
-            return
-
-        if enabled and not is_downloaded():
-            self._set_status(PREPARING_TRACKING_MESSAGE, styles.TEXT_SECONDARY)
-            self._start_model_download()
-            return
-
-        self._apply_tracking(enabled)
-
-    def _apply_tracking(self, enabled: bool) -> None:
-        self.track_hands = enabled
-        self._landmarks = None
-        self._rebuild_controller()
-
-        if not self.toggle.isChecked():
-            self._set_status(
-                TRACKING_READY_MESSAGE if enabled else OFF_MESSAGE, styles.TEXT_MUTED
-            )
-
     def _start_model_download(self) -> None:
-        self.track_checkbox.setEnabled(False)
+        self.toggle.setEnabled(False)
         self._download_thread = QThread()
         self._download = ModelDownload()
         self._download.moveToThread(self._download_thread)
@@ -278,28 +290,56 @@ class CameraPanel(QGroupBox):
             self._download_thread.wait()
             self._download_thread = None
             self._download = None
-        self.track_checkbox.setEnabled(True)
+        self.toggle.setEnabled(True)
 
     def _on_download_finished(self) -> None:
         self._stop_download()
-        self._apply_tracking(True)
+        self._start_camera()
 
     def _on_download_failed(self, message: str) -> None:
         logger.warning("Hand tracking unavailable: %s", message)
         self._stop_download()
-        self.track_checkbox.blockSignals(True)
-        self.track_checkbox.setChecked(False)
-        self.track_checkbox.blockSignals(False)
-        self._set_status(message, styles.DANGER)
+        self._switch_off(message, styles.DANGER)
 
     def _on_landmarks(self, snapshot: LandmarkSnapshot) -> None:
         self._landmarks = snapshot
         if self._collecting is not None:
             self._collecting.append(snapshot)
+        if self.keyboard is None and self.is_tracking:
+            if not self._calibration_offered:
+                self._calibration_offered = True
+                self._calibration_timer.start(0)
+            elif not self.feedback.text():
+                self.set_feedback(CALIBRATE_HINT, styles.TEXT_SECONDARY)
+        self.landmarks_ready.emit(snapshot)
+
+    def _offer_calibration(self) -> None:
+        if self.keyboard is None:
+            self.calibrate_keys()
+
+    def calibrate_keys(self) -> None:
+        if not self.is_tracking:
+            return
+
+        dialog = CalibrationDialog(self)
+        self.landmarks_ready.connect(dialog.receive_landmarks)
+        self.preview_changed.connect(dialog.show_preview)
+        self._controller.failed.connect(dialog.reject)
+        accepted = dialog.exec() == QDialog.Accepted
+        self.landmarks_ready.disconnect(dialog.receive_landmarks)
+        self.preview_changed.disconnect(dialog.show_preview)
+        if accepted:
+            self._set_keyboard(dialog.keyboard)
+            self.set_feedback(CALIBRATED_MESSAGE, styles.SUCCESS)
+        dialog.deleteLater()
+
+    def _set_keyboard(self, keyboard: KeyboardMap | None) -> None:
+        self.keyboard = keyboard
+        self.clear_feedback()
+        self.keyboard_changed.emit(keyboard)
 
     def check_positioning(self) -> None:
-        if not (self.track_hands and self.toggle.isChecked()):
-            self._set_status(CHECK_NEEDS_TRACKING, styles.WARNING)
+        if not self.is_tracking:
             return
 
         self._collecting = []
@@ -311,7 +351,7 @@ class CameraPanel(QGroupBox):
     def _finish_check(self) -> None:
         collected = self._collecting or []
         self._collecting = None
-        self.check_button.setEnabled(True)
+        self.check_button.setEnabled(self.is_tracking)
 
         report = evaluate(collected)
         self.positioning_checked.emit(report)
@@ -328,6 +368,7 @@ class CameraPanel(QGroupBox):
 
         self.resolution = tuple(resolution)
         remember_resolution(self._settings, self.resolution)
+        self._set_keyboard(None)
         self._rebuild_controller()
 
     def _on_device_changed(self, position: int) -> None:
@@ -340,6 +381,7 @@ class CameraPanel(QGroupBox):
         self._release_status()
         self.device_index = index
         remember_device_index(self._settings, index)
+        self._set_keyboard(None)
         if self.device_combo.findData(index) == -1:
             self.device_combo.blockSignals(True)
             self.device_combo.addItem(self._device_title(index), index)
@@ -347,34 +389,56 @@ class CameraPanel(QGroupBox):
             self.device_combo.blockSignals(False)
         self._rebuild_controller()
 
+    def _connect_controller(self) -> CameraController:
+        controller = self._controller_factory(self.device_index, self.resolution)
+        controller.frame_ready.connect(self._on_frame)
+        controller.landmarks_ready.connect(self._on_landmarks)
+        controller.failed.connect(self._on_failed)
+        return controller
+
     def _rebuild_controller(self) -> None:
-        was_enabled = self.toggle.isChecked()
-        if was_enabled:
+        was_tracking = self.is_tracking
+        if was_tracking:
             self.toggle.setChecked(False)
-
-        self._controller = self._controller_factory(
-            self.device_index, self.resolution, self.track_hands
-        )
-        self._controller.frame_ready.connect(self._on_frame)
-        self._controller.landmarks_ready.connect(self._on_landmarks)
-        self._controller.failed.connect(self._on_failed)
-
-        if was_enabled:
+        self._controller = self._connect_controller()
+        if was_tracking:
             self.toggle.setChecked(True)
 
     def _on_toggled(self, enabled: bool) -> None:
         self._release_status()
-        if enabled:
-            self.toggle.setText("Disable Camera")
-            self._set_status(STARTING_MESSAGE, styles.TEXT_SECONDARY)
-            self.preview.show()
-            self._controller.start()
-        else:
+        if not enabled:
             self._controller.stop()
-            self.toggle.setText("Enable Camera")
-            self._set_status(OFF_MESSAGE, styles.TEXT_MUTED)
-            self.preview.clear()
-            self.preview.hide()
+            self._switch_off(OFF_MESSAGE, styles.TEXT_MUTED)
+            return
+
+        self.toggle.setText(STOP_LABEL)
+        if is_downloaded():
+            self._start_camera()
+            return
+        self._set_status(PREPARING_TRACKING_MESSAGE, styles.TEXT_SECONDARY)
+        self._start_model_download()
+
+    def _start_camera(self) -> None:
+        self._landmarks = None
+        self._calibration_offered = False
+        self.check_button.setEnabled(True)
+        self.calibrate_button.setEnabled(True)
+        self._set_status(STARTING_MESSAGE, styles.TEXT_SECONDARY)
+        self.preview.show()
+        self._controller.start()
+
+    def _switch_off(self, message: str, color: str) -> None:
+        self.toggle.blockSignals(True)
+        self.toggle.setChecked(False)
+        self.toggle.blockSignals(False)
+        self.toggle.setText(START_LABEL)
+        self._calibration_timer.stop()
+        self.check_button.setEnabled(False)
+        self.calibrate_button.setEnabled(False)
+        self.preview.clear()
+        self.preview.hide()
+        self.clear_feedback()
+        self._set_status(message, color)
 
     def _on_frame(self, frame: Frame) -> None:
         if not self.toggle.isChecked():
@@ -384,26 +448,19 @@ class CameraPanel(QGroupBox):
             self._set_status(LIVE_MESSAGE, styles.SUCCESS)
 
         image = frame_to_image(frame)
-        if self.track_hands and self._landmarks is not None:
+        if self._landmarks is not None:
             image = draw_hands(image, self._landmarks)
-        pixmap = QPixmap.fromImage(image)
-        self.preview.setPixmap(
-            pixmap.scaled(
-                self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation
-            )
+        pixmap = QPixmap.fromImage(image).scaled(
+            self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation
         )
+        self.preview.setPixmap(pixmap)
+        self.preview_changed.emit(pixmap)
         self.frame_ready.emit(frame)
 
     def _on_failed(self, message: str) -> None:
         logger.warning("Camera unavailable: %s", message)
         self._controller.stop()
-        self.toggle.blockSignals(True)
-        self.toggle.setChecked(False)
-        self.toggle.setText("Enable Camera")
-        self.toggle.blockSignals(False)
-        self.preview.clear()
-        self.preview.hide()
-        self._set_status(message, styles.DANGER)
+        self._switch_off(message, styles.DANGER)
 
     def _release_status(self) -> None:
         self._status_held = False
@@ -414,7 +471,9 @@ class CameraPanel(QGroupBox):
 
     def shutdown(self) -> None:
         self._check_timer.stop()
+        self._calibration_timer.stop()
         self._collecting = None
         self._status_held = False
+        self.clear_feedback()
         self._stop_download()
         self._controller.stop()

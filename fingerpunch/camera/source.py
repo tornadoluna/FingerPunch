@@ -13,6 +13,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_DEVICE_INDEX = 0
 DEFAULT_RESOLUTION = (1280, 720)
 CAPTURE_CODEC = "MJPG"
+FALLBACK_RESOLUTION = (640, 480)
 FORMAT_CHECK_FRAMES = 5
 CORRUPT_MARKER = "Corrupt JPEG data"
 
@@ -145,7 +146,9 @@ class OpenCVCamera:
             if not capture.isOpened():
                 capture.release()
                 raise CameraUnavailable(f"No camera found at index {self.device_index}")
-            granted = _request_size(cv2, capture, self.resolution)
+            width, height = self.resolution
+            smaller = (min(width, FALLBACK_RESOLUTION[0]), min(height, FALLBACK_RESOLUTION[1]))
+            granted = _request_size(cv2, capture, smaller)
             codec = "default"
 
         logger.info(

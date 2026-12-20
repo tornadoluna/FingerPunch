@@ -13,25 +13,37 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from fingerpunch.camera.attribution import FingerReport
 from fingerpunch.stats import StatsDict
 from fingerpunch.ui import styles
 
 NEW_TEXT_RESULT = 2
 MIN_SAMPLES_FOR_CHART = 2
+FINGER_EXTRA_HEIGHT = 70
 
 
 class ResultsDialog(QDialog):
-    def __init__(self, stats: StatsDict, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        stats: StatsDict,
+        parent: QWidget | None = None,
+        finger_report: FingerReport | None = None,
+    ) -> None:
         super().__init__(parent)
         self.stats = stats
+        self.finger_report = finger_report
         self.setWindowTitle("Typing Session Complete!")
         self.setModal(True)
+        height = 640 if self._has_chart() else 420
+        self.resize(560, height + (FINGER_EXTRA_HEIGHT if self._has_fingers() else 0))
         self.setStyleSheet(styles.WINDOW_STYLE)
-        self.resize(560, 640 if self._has_chart() else 420)
         self._init_ui()
 
     def _has_chart(self) -> bool:
         return len(self.stats.get("samples", [])) >= MIN_SAMPLES_FOR_CHART
+
+    def _has_fingers(self) -> bool:
+        return self.finger_report is not None and self.finger_report.attributed > 0
 
     def _init_ui(self) -> None:
         layout = QVBoxLayout()
@@ -70,7 +82,22 @@ class ResultsDialog(QDialog):
         for label, value in detailed_stats:
             stats_layout.addLayout(self._stat_row(label, value, 12, styles.TEXT_SECONDARY))
 
+        for label, value in self._finger_stats():
+            stats_layout.addLayout(self._stat_row(label, value, 12, styles.TEXT_SECONDARY))
+
         layout.addLayout(stats_layout)
+
+        practice = self._practice_message()
+        if practice:
+            practice_label = QLabel(practice)
+            practice_label.setFont(styles.ui_font(12))
+            practice_label.setStyleSheet(
+                f"color: {styles.WARNING}; padding: 12px; "
+                f"background-color: {styles.BG_SURFACE}; border-radius: 8px;"
+            )
+            practice_label.setWordWrap(True)
+            practice_label.setAlignment(Qt.AlignCenter)
+            layout.addWidget(practice_label)
 
         performance_msg = self._performance_message()
         msg_label = QLabel(performance_msg)
@@ -131,6 +158,32 @@ class ResultsDialog(QDialog):
         styles.style_chart_legend(ax.legend(loc="upper left", fontsize=7, framealpha=0.85))
         canvas.figure.tight_layout(pad=1.4)
         return canvas
+
+    def _finger_stats(self) -> list[tuple[str, str]]:
+        if not self._has_fingers():
+            return []
+
+        report = self.finger_report
+        rows = [
+            (
+                "Correct Finger",
+                f"{report.accuracy:.1f}% ({report.correct}/{report.attributed})",
+            )
+        ]
+        if report.unattributed:
+            rows.append(("Presses Not Seen", f"{report.unattributed}"))
+        return rows
+
+    def _practice_message(self) -> str:
+        if not self._has_fingers():
+            return ""
+
+        weakest = self.finger_report.weakest()
+        if not weakest:
+            return ""
+
+        listed = ", ".join(f"{count.finger} ({count.accuracy:.0f}%)" for count in weakest)
+        return f"Fingers to work on: {listed}"
 
     def _stat_row(self, label: str, value: str, size: int, value_color: str) -> QHBoxLayout:
         row = QHBoxLayout()

@@ -3,6 +3,8 @@
 import pytest
 from PySide6.QtWidgets import QDialog, QLabel
 
+from fingerpunch.camera.attribution import FingerCount, FingerReport
+from fingerpunch.finger_map import Digit, Finger, Hand
 from fingerpunch.ui.results_dialog import NEW_TEXT_RESULT, ResultsDialog
 
 
@@ -32,6 +34,20 @@ def dialog(qapp):
 
     def build(stats):
         widget = ResultsDialog(stats)
+        created.append(widget)
+        return widget
+
+    yield build
+    for widget in created:
+        widget.deleteLater()
+
+
+@pytest.fixture
+def finger_dialog(qapp):
+    created = []
+
+    def build(stats, report):
+        widget = ResultsDialog(stats, None, report)
         created.append(widget)
         return widget
 
@@ -191,3 +207,70 @@ class TestStatDisplay:
 
         texts = [label.text() for label in widget.findChildren(QLabel)]
         assert "0.0 WPM" in texts
+
+
+def make_report(attributed=10, correct=7, unattributed=0, fingers=None):
+    if fingers is None:
+        fingers = (FingerCount(Finger(Hand.LEFT, Digit.INDEX), 10, 7),)
+    return FingerReport(attributed, correct, unattributed, fingers)
+
+
+class TestFingerSection:
+    def test_a_session_without_a_camera_shows_no_finger_rows(self, dialog):
+        widget = dialog(make_stats())
+
+        assert widget._finger_stats() == []
+        assert widget._practice_message() == ""
+
+    def test_an_empty_report_shows_no_finger_rows(self, finger_dialog):
+        widget = finger_dialog(make_stats(), make_report(0, 0, 0, ()))
+
+        assert widget._finger_stats() == []
+
+    def test_the_correct_finger_rate_is_rendered(self, finger_dialog):
+        widget = finger_dialog(make_stats(), make_report(10, 7))
+
+        texts = [label.text() for label in widget.findChildren(QLabel)]
+        assert "Correct Finger:" in texts
+        assert "70.0% (7/10)" in texts
+
+    def test_presses_the_camera_missed_are_only_shown_when_there_are_any(
+        self, finger_dialog
+    ):
+        without = finger_dialog(make_stats(), make_report(10, 7, unattributed=0))
+        with_misses = finger_dialog(make_stats(), make_report(10, 7, unattributed=4))
+
+        assert [label for label, _ in without._finger_stats()] == ["Correct Finger"]
+        assert with_misses._finger_stats()[1] == ("Presses Not Seen", "4")
+
+    def test_the_weakest_fingers_are_named(self, finger_dialog):
+        fingers = (
+            FingerCount(Finger(Hand.LEFT, Digit.RING), 10, 2),
+            FingerCount(Finger(Hand.RIGHT, Digit.PINKY), 10, 9),
+        )
+        widget = finger_dialog(make_stats(), make_report(20, 11, fingers=fingers))
+
+        texts = [label.text() for label in widget.findChildren(QLabel)]
+        assert "Fingers to work on: left ring (20%), right pinky (90%)" in texts
+
+    def test_perfect_fingers_earn_no_advice(self, finger_dialog):
+        fingers = (FingerCount(Finger(Hand.LEFT, Digit.RING), 10, 10),)
+        widget = finger_dialog(make_stats(), make_report(10, 10, fingers=fingers))
+
+        assert widget._practice_message() == ""
+
+    def test_a_dialog_with_finger_results_is_taller(self, dialog, finger_dialog):
+        bare = dialog(make_stats())
+        with_fingers = finger_dialog(make_stats(), make_report())
+
+        assert with_fingers.height() > bare.height()
+
+    def test_the_speed_message_is_still_shown_alongside_the_finger_advice(
+        self, finger_dialog
+    ):
+        fingers = (FingerCount(Finger(Hand.LEFT, Digit.RING), 10, 2),)
+        widget = finger_dialog(make_stats(wpm=100.0, accuracy=99.0), make_report(10, 2, fingers=fingers))
+
+        texts = [label.text() for label in widget.findChildren(QLabel)]
+        assert "Excellent! You're a typing master." in texts
+        assert "Fingers to work on: left ring (20%)" in texts

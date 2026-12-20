@@ -305,17 +305,23 @@ class TestCorruptStreamFallback:
         assert first.released is True
         assert camera.read() is not None
 
-    def test_the_fallback_still_requests_the_resolution(self, fake_cv2, monkeypatch):
+    @pytest.mark.parametrize("requested, granted", [
+        ((1280, 720), (640, 480)),
+        ((640, 480), (640, 480)),
+        ((320, 240), (320, 240)),
+    ])
+    def test_the_fallback_is_small_enough_to_stay_fast(
+        self, fake_cv2, monkeypatch, requested, granted
+    ):
         first, second = FakeCapture(), FakeCapture()
         fake_cv2.VideoCapture.side_effect = [first, second]
         fake_cv2.CAP_PROP_FRAME_WIDTH = 3
         fake_cv2.CAP_PROP_FRAME_HEIGHT = 4
         monkeypatch.setattr(source, "stream_decodes_cleanly", lambda capture, **kw: False)
 
-        OpenCVCamera(0, resolution=(1280, 720)).open()
+        OpenCVCamera(0, resolution=requested).open()
 
-        assert second.settings[3] == 1280
-        assert second.settings[4] == 720
+        assert (second.settings[3], second.settings[4]) == granted
 
     def test_a_device_that_will_not_reopen_reports_unavailable(self, fake_cv2, monkeypatch):
         fake_cv2.VideoCapture.side_effect = [FakeCapture(), FakeCapture(opened=False)]

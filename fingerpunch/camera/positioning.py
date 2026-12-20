@@ -11,6 +11,7 @@ MIN_SAMPLES = 10
 MIN_VISIBLE_RATE = 0.7
 MIN_CONFIDENCE = 0.6
 EDGE_MARGIN = 0.02
+OPTIONAL_LANDMARKS = frozenset({0, 1})
 
 NO_FRAMES = "No frames arrived from the camera."
 TOO_FEW_FRAMES = "Not enough frames to judge; try again."
@@ -30,7 +31,9 @@ class PositioningReport(NamedTuple):
 def _edges_touched(snapshot: LandmarkSnapshot) -> set[str]:
     touched: set[str] = set()
     for hand in snapshot.hands:
-        for point in hand.points:
+        for index, point in enumerate(hand.points):
+            if index in OPTIONAL_LANDMARKS:
+                continue
             if point.x < EDGE_MARGIN:
                 touched.add("left")
             if point.x > 1 - EDGE_MARGIN:

@@ -6,12 +6,9 @@ from collections.abc import Callable
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QFont, QPixmap
 from PySide6.QtWidgets import (
-    QComboBox,
     QDialog,
-    QGroupBox,
     QHBoxLayout,
     QLabel,
-    QPushButton,
     QVBoxLayout,
     QWidget,
 )
@@ -36,6 +33,7 @@ from fingerpunch.camera.source import Frame, OpenCVCamera
 from fingerpunch.camera.worker import CameraController
 from fingerpunch.ui import styles
 from fingerpunch.ui.calibration_dialog import CalibrationDialog
+from fingerpunch.ui.widgets import Card, ComboBox, make_button, make_label
 
 logger = logging.getLogger(__name__)
 
@@ -55,8 +53,8 @@ def _default_controller_factory(
     )
 
 
-PREVIEW_WIDTH = 288
-PREVIEW_HEIGHT = 162
+PREVIEW_WIDTH = 270
+PREVIEW_HEIGHT = 152
 START_LABEL = "Start Finger Tracking"
 STOP_LABEL = "Stop Finger Tracking"
 OFF_MESSAGE = "Finger tracking is off"
@@ -71,7 +69,7 @@ DOWNLOADING_MESSAGE = "Downloading the hand tracking model ({percent}%)..."
 NO_FRAMES_REPORT = NO_FRAMES
 
 
-class CameraPanel(QGroupBox):
+class CameraPanel(Card):
     frame_ready = Signal(object)
     landmarks_ready = Signal(object)
     positioning_checked = Signal(object)
@@ -86,7 +84,7 @@ class CameraPanel(QGroupBox):
         probe: Callable[[], list[int]] | None = None,
         parent: QWidget | None = None,
     ) -> None:
-        super().__init__("CAMERA", parent)
+        super().__init__("Finger Tracking", parent)
         self._settings = settings
         self._probe = probe if probe is not None else probe_devices
         if controller_factory is None:
@@ -107,8 +105,6 @@ class CameraPanel(QGroupBox):
         self._check_timer = QTimer(self)
         self._check_timer.setSingleShot(True)
         self._check_timer.timeout.connect(self._finish_check)
-        self.setFont(styles.ui_font(11, QFont.Weight.DemiBold))
-        self.setStyleSheet(styles.panel_style())
 
         self._controller = self._connect_controller()
 
@@ -121,14 +117,12 @@ class CameraPanel(QGroupBox):
         )
         self.preview.hide()
 
-        self.feedback = QLabel("")
-        self.feedback.setFont(styles.ui_font(12, QFont.Weight.DemiBold))
-        self.feedback.setStyleSheet(styles.label_style(styles.TEXT_MUTED))
+        self.feedback = make_label("", 11, styles.TEXT_MUTED, QFont.Weight.DemiBold)
         self.feedback.setFixedWidth(PREVIEW_WIDTH)
         self.feedback.setWordWrap(True)
 
         preview_column = QVBoxLayout()
-        preview_column.setSpacing(10)
+        preview_column.setSpacing(8)
         preview_column.addWidget(self.preview)
         preview_column.addWidget(self.feedback)
         preview_column.addStretch()
@@ -137,12 +131,10 @@ class CameraPanel(QGroupBox):
         controls.addStretch()
 
         layout = QHBoxLayout()
-        layout.setContentsMargins(16, 20, 16, 16)
-        layout.setSpacing(16)
-        layout.addLayout(preview_column)
+        layout.setSpacing(24)
         layout.addLayout(controls, stretch=1)
-
-        self.setLayout(layout)
+        layout.addLayout(preview_column)
+        self.body.addLayout(layout)
 
     def _build_controls(self) -> QVBoxLayout:
         column = QVBoxLayout()
@@ -150,36 +142,39 @@ class CameraPanel(QGroupBox):
 
         top = QHBoxLayout()
         top.setSpacing(12)
-
-        self.toggle = QPushButton(START_LABEL)
+        self.toggle = make_button(START_LABEL, styles.primary_button_style(min_width=150))
         self.toggle.setFocusPolicy(Qt.TabFocus)
         self.toggle.setCheckable(True)
-        self.toggle.setFont(styles.ui_font(12, QFont.Weight.DemiBold))
-        self.toggle.setStyleSheet(styles.primary_button_style(min_width=170))
         self.toggle.toggled.connect(self._on_toggled)
         top.addWidget(self.toggle)
 
-        self.status = QLabel(OFF_MESSAGE)
-        self.status.setFont(styles.ui_font(11))
-        self.status.setStyleSheet(styles.label_style(styles.TEXT_MUTED))
+        self.status = make_label(OFF_MESSAGE, 11, styles.TEXT_MUTED)
         self.status.setWordWrap(True)
         top.addWidget(self.status, stretch=1)
         column.addLayout(top)
 
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        self.calibrate_button = make_button("Calibrate Keys", styles.secondary_button_style())
+        self.calibrate_button.clicked.connect(self.calibrate_keys)
+        self.check_button = make_button("Check Positioning", styles.secondary_button_style())
+        self.check_button.clicked.connect(self.check_positioning)
+        for button in (self.calibrate_button, self.check_button):
+            button.setFocusPolicy(Qt.TabFocus)
+            button.setEnabled(False)
+            actions.addWidget(button)
+        actions.addStretch()
+        column.addLayout(actions)
+
         device_row = QHBoxLayout()
         device_row.setSpacing(8)
-        device_row.addWidget(self._field_label("Device", width=72))
-
-        self.device_combo = QComboBox()
-        self.device_combo.setFont(styles.ui_font(12))
-        self.device_combo.setStyleSheet(styles.combo_box_style(min_width=180))
+        device_row.addWidget(self._field_label("Camera", width=72))
+        self.device_combo = ComboBox(min_width=180)
         self.device_combo.addItem(self._device_title(self.device_index), self.device_index)
         self.device_combo.currentIndexChanged.connect(self._on_device_changed)
         device_row.addWidget(self.device_combo, stretch=1)
 
-        self.detect_button = QPushButton("Detect")
-        self.detect_button.setFont(styles.ui_font(12, QFont.Weight.DemiBold))
-        self.detect_button.setStyleSheet(styles.secondary_button_style(min_width=80))
+        self.detect_button = make_button("Detect", styles.secondary_button_style())
         self.detect_button.clicked.connect(self.detect_devices)
         device_row.addWidget(self.detect_button)
         column.addLayout(device_row)
@@ -187,40 +182,15 @@ class CameraPanel(QGroupBox):
         resolution_row = QHBoxLayout()
         resolution_row.setSpacing(8)
         resolution_row.addWidget(self._field_label("Resolution", width=72))
-
-        self.resolution_combo = QComboBox()
-        self.resolution_combo.setFont(styles.ui_font(12))
-        self.resolution_combo.setStyleSheet(styles.combo_box_style(min_width=140))
+        self.resolution_combo = ComboBox(min_width=110)
         for choice in RESOLUTION_CHOICES:
-            self.resolution_combo.addItem(f"{choice[0]}x{choice[1]}", choice)
+            self.resolution_combo.addItem(f"{choice[0]} x {choice[1]}", choice)
         if self.resolution in RESOLUTION_CHOICES:
             self.resolution_combo.setCurrentIndex(RESOLUTION_CHOICES.index(self.resolution))
         self.resolution_combo.currentIndexChanged.connect(self._on_resolution_changed)
         resolution_row.addWidget(self.resolution_combo)
         resolution_row.addStretch()
         column.addLayout(resolution_row)
-
-        self.check_button = QPushButton("Check Positioning")
-        self.check_button.setFont(styles.ui_font(12, QFont.Weight.DemiBold))
-        self.check_button.setStyleSheet(styles.secondary_button_style(min_width=150))
-        self.check_button.setFocusPolicy(Qt.TabFocus)
-        self.check_button.setEnabled(False)
-        self.check_button.clicked.connect(self.check_positioning)
-
-        check_row = QHBoxLayout()
-        check_row.setSpacing(8)
-        check_row.addWidget(self._field_label("", width=72))
-        check_row.addWidget(self.check_button)
-
-        self.calibrate_button = QPushButton("Calibrate Keys")
-        self.calibrate_button.setFont(styles.ui_font(12, QFont.Weight.DemiBold))
-        self.calibrate_button.setStyleSheet(styles.secondary_button_style(min_width=120))
-        self.calibrate_button.setFocusPolicy(Qt.TabFocus)
-        self.calibrate_button.setEnabled(False)
-        self.calibrate_button.clicked.connect(self.calibrate_keys)
-        check_row.addWidget(self.calibrate_button)
-        check_row.addStretch()
-        column.addLayout(check_row)
 
         return column
 

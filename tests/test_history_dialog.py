@@ -4,14 +4,27 @@ import sqlite3
 from datetime import datetime, timedelta
 
 import pytest
+from matplotlib.colors import to_hex
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QAbstractItemView, QLabel, QTextBrowser
+from PySide6.QtWidgets import QAbstractItemView, QLabel
 
 from fingerpunch.data_manager import DataManager, Session
 from fingerpunch.ui import history_dialog, styles
-from fingerpunch.ui.history_dialog import SESSION_COLUMNS, HistoryDialog
-
-CHART_TYPES = ["Performance Overview", "Recent Activity", "Performance by Length"]
+from fingerpunch.ui.activity_strip import ActivityStrip
+from fingerpunch.ui.history_dialog import (
+    ALL_TIME_CHART,
+    CHART_TYPES,
+    LENGTH_CHART,
+    NO_BESTS_MESSAGE,
+    NO_RECENT_MESSAGE,
+    NO_SESSIONS_MESSAGE,
+    RECENT_CHART,
+    SESSION_COLUMNS,
+    HistoryDialog,
+    count_days,
+    format_day,
+)
+from fingerpunch.ui.widgets import Card, StatTile
 
 
 @pytest.fixture
@@ -29,6 +42,19 @@ def insert_session_at(db, date, wpm=50.0, accuracy=95.0, text_length=100,
             (date, wpm, accuracy, 30.0, total_chars, keystrokes, efficiency, text_length, 'sample'),
         )
         conn.commit()
+
+
+def summary(widget):
+    return {name: tile.value.text() for name, tile in widget.summary_tiles.items()}
+
+
+def card_tiles(widget, heading):
+    (card,) = [card for card in widget.findChildren(Card) if card.heading.text() == heading]
+    return {tile.label.text(): tile for tile in card.findChildren(StatTile)}
+
+
+def chart_messages(widget):
+    return [text.get_text() for text in widget.analytics_canvas.figure.texts]
 
 
 def session_row(date="2026-03-01T14:30:00", wpm=50.0, accuracy=95.0, time_taken=30.0,
@@ -74,12 +100,12 @@ class TestSessionTable:
             session_row(wpm=61.25, accuracy=93.46, total_chars=237, keystrokes=259, efficiency=88.4)
         )
 
-        assert cells == ["2026-03-01", "14:30", "61.2", "93.5%", "237", "259", "88.4%"]
+        assert cells == ["Mar 1, 2026", "14:30", "61.2", "93.5%", "237", "259", "88.4%"]
 
     def test_the_timestamp_is_split_into_date_and_time(self):
         cells = HistoryDialog._session_cells(session_row(date="2026-12-25T09:05:59"))
 
-        assert cells[:2] == ["2026-12-25", "09:05"]
+        assert cells[:2] == ["Dec 25, 2026", "09:05"]
 
     def test_time_taken_is_not_mistaken_for_a_displayed_column(self):
         cells = HistoryDialog._session_cells(session_row(time_taken=1234.5, total_chars=237))
@@ -168,7 +194,7 @@ class TestDeleteSession:
         insert_session_at(db, datetime.now().isoformat(), wpm=900.0)
         widget = dialog(db)
         monkeypatch.setattr(history_dialog, "confirm", lambda *args, **kwargs: True)
-        assert "Best WPM: 900.0" in widget.summary_label.text()
+        assert summary(widget)["Best Speed"] == "900.0 WPM"
 
         row = next(
             i for i in range(widget.sessions_table.rowCount())
@@ -177,7 +203,7 @@ class TestDeleteSession:
         widget.sessions_table.selectRow(row)
         widget._delete_selected_session()
 
-        assert "Best WPM: 40.0" in widget.summary_label.text()
+        assert summary(widget)["Best Speed"] == "40.0 WPM"
 
     def test_deleting_the_last_session_hides_the_summary(self, dialog, db, monkeypatch):
         insert_session_at(db, datetime.now().isoformat())
@@ -187,7 +213,7 @@ class TestDeleteSession:
         widget.sessions_table.selectRow(0)
         widget._delete_selected_session()
 
-        assert widget.summary_label.text() == ""
+        assert widget.summary.isVisibleTo(widget) is False
         assert widget.sessions_table.rowCount() == 0
 
     def test_deleting_recalculates_the_streak(self, dialog, db, monkeypatch):
@@ -198,7 +224,7 @@ class TestDeleteSession:
         monkeypatch.setattr(history_dialog, "confirm", lambda *args, **kwargs: True)
         assert db.get_streak_info()["current_streak"] == 2
 
-        today = datetime.now().strftime("%Y-%m-%d")
+        today = format_day(datetime.now())
         row = next(
             i for i in range(widget.sessions_table.rowCount())
             if widget.sessions_table.item(i, 0).text() == today
@@ -239,7 +265,7 @@ class TestAnalyticsCharts:
             insert_session_at(db, datetime.now().isoformat(), text_length=length)
         widget = dialog(db)
 
-        widget._update_analytics_chart("Performance by Length")
+        widget._update_analytics_chart(LENGTH_CHART)
 
         assert widget.analytics_canvas.figure.axes != []
 
@@ -257,68 +283,116 @@ class TestAnalyticsCharts:
         offered = [widget.chart_combo.itemText(i) for i in range(widget.chart_combo.count())]
         assert offered == CHART_TYPES
 
-    def test_an_unknown_chart_type_clears_the_figure_without_raising(self, dialog, db):
-        insert_session_at(db, datetime.now().isoformat())
+    def test_an_empty_database_says_so_on_a_dark_background(self, dialog, db):
         widget = dialog(db)
 
-        widget._update_analytics_chart("Not A Chart")
+        for chart_type in CHART_TYPES:
+            widget._update_analytics_chart(chart_type)
+            assert widget.analytics_canvas.figure.axes == []
+            assert chart_messages(widget) == [NO_SESSIONS_MESSAGE]
 
-        assert widget.analytics_canvas.figure.axes == []
+        assert to_hex(widget.analytics_canvas.figure.get_facecolor()) == styles.BG_SURFACE
+
+    def test_changing_the_chart_replaces_the_hover_readout(self, dialog, db):
+        insert_session_at(db, datetime.now().isoformat())
+        widget = dialog(db)
+        first = widget._hover
+        assert first is not None
+
+        widget.chart_combo.setCurrentText(LENGTH_CHART)
+        assert widget._hover is None
+
+        widget.chart_combo.setCurrentText(ALL_TIME_CHART)
+        assert widget._hover is not first
 
     def test_recent_activity_ignores_sessions_older_than_thirty_days(self, dialog, db):
         insert_session_at(db, (datetime.now() - timedelta(days=90)).isoformat())
         widget = dialog(db)
 
-        widget._update_analytics_chart("Recent Activity")
+        widget._update_analytics_chart(RECENT_CHART)
 
         assert widget.analytics_canvas.figure.axes == []
+        assert chart_messages(widget) == [NO_RECENT_MESSAGE]
 
     def test_recent_activity_plots_sessions_inside_the_window(self, dialog, db):
         insert_session_at(db, (datetime.now() - timedelta(days=90)).isoformat())
         insert_session_at(db, (datetime.now() - timedelta(days=2)).isoformat())
         widget = dialog(db)
 
-        widget._update_analytics_chart("Recent Activity")
+        widget._update_analytics_chart(RECENT_CHART)
 
         assert len(widget.analytics_canvas.figure.axes[0].lines[0].get_xdata()) == 1
 
 
-class TestSummaryLine:
+class TestSummary:
     def test_an_empty_database_shows_no_summary(self, dialog, db):
+        assert dialog(db).summary.isVisibleTo(dialog(db)) is False
+
+    def test_the_summary_reports_every_figure(self, dialog, db):
+        insert_session_at(db, datetime.now().isoformat(), wpm=80.0, accuracy=99.0)
+        insert_session_at(db, datetime.now().isoformat(), wpm=40.0, accuracy=91.0)
         widget = dialog(db)
 
-        texts = [label.text() for label in widget.findChildren(QLabel)]
-        assert not any(text.startswith("Total Sessions:") for text in texts)
+        assert widget.summary.isVisibleTo(widget) is True
+        assert summary(widget) == {
+            "Sessions": "2",
+            "Best Speed": "80.0 WPM",
+            "Best Accuracy": "99.0%",
+            "Average Speed": "60.0 WPM",
+            "Average Accuracy": "95.0%",
+        }
 
-    def test_the_summary_reports_the_session_count(self, dialog, db):
-        insert_session_at(db, datetime.now().isoformat(), wpm=80.0)
-        insert_session_at(db, datetime.now().isoformat(), wpm=40.0)
+
+class TestDeleteButtonPlacement:
+    def test_it_only_shows_beside_the_sessions(self, dialog, db):
+        insert_session_at(db, datetime.now().isoformat())
+        widget = dialog(db)
+        seen = []
+
+        for index in range(widget.tabs.count()):
+            widget.tabs.setCurrentIndex(index)
+            seen.append(widget.delete_button.isVisibleTo(widget))
+
+        assert seen == [True, False, False]
+
+    def test_an_empty_history_explains_itself_instead(self, dialog, db):
         widget = dialog(db)
 
-        texts = [label.text() for label in widget.findChildren(QLabel)]
-        summary = next(text for text in texts if text.startswith("Total Sessions:"))
-        assert "Total Sessions: 2" in summary
-        assert "Best WPM: 80.0" in summary
+        assert widget.delete_button.isVisibleTo(widget) is False
+        assert widget.sessions_table.isVisibleTo(widget) is False
+        assert widget.empty_label.isVisibleTo(widget) is True
+        assert widget.empty_label.text() == NO_SESSIONS_MESSAGE
+
+    def test_numbers_line_up_on_the_right(self, dialog, db):
+        insert_session_at(db, datetime.now().isoformat())
+        table = dialog(db).sessions_table
+
+        right = [
+            bool(table.item(0, column).textAlignment() & Qt.AlignRight)
+            for column in range(len(SESSION_COLUMNS))
+        ]
+        assert right == [False, False] + [True] * 5
+
+    def test_dates_fit_on_one_line(self, qapp, dialog, db):
+        insert_session_at(db, "2026-12-28T10:00:00")
+        widget = dialog(db)
+        widget.show()
+        qapp.processEvents()
+        table = widget.sessions_table
+
+        needed = table.fontMetrics().horizontalAdvance(table.item(0, 0).text())
+        assert table.wordWrap() is False
+        assert table.columnWidth(0) >= needed + 18
 
 
 class TestProgressStyling:
-    def test_the_panels_use_the_neutral_border(self, dialog, db):
-        insert_session_at(db, datetime.now().isoformat())
-        widget = dialog(db)
-
-        from PySide6.QtWidgets import QGroupBox
-
-        for group in widget.findChildren(QGroupBox):
-            assert styles.SUCCESS not in group.styleSheet(), group.title()
-            assert styles.WARNING not in group.styleSheet(), group.title()
-
     def test_progress_labels_do_not_paint_their_own_background(self, dialog, db):
         insert_session_at(db, datetime.now().isoformat(), wpm=77.0)
         widget = dialog(db)
 
         styled = [
             label for label in widget.findChildren(QLabel)
-            if "color:" in label.styleSheet() and label is not widget.summary_label
+            if "color:" in label.styleSheet()
         ]
         assert styled
         for label in styled:
@@ -327,49 +401,73 @@ class TestProgressStyling:
 
 class TestProgressTab:
     def test_an_empty_database_explains_there_are_no_bests_yet(self, dialog, db):
-        widget = dialog(db)
+        texts = [label.text() for label in dialog(db).findChildren(QLabel)]
 
-        texts = [label.text() for label in widget.findChildren(QLabel)]
-        assert any("No personal bests yet" in text for text in texts)
+        assert NO_BESTS_MESSAGE in texts
 
-    def test_personal_bests_are_listed_once_sessions_exist(self, dialog, db):
-        insert_session_at(db, datetime.now().isoformat(), wpm=77.0)
-        widget = dialog(db)
+    def test_personal_bests_carry_the_day_they_were_set(self, dialog, db):
+        insert_session_at(
+            db, "2026-03-01T10:00:00", wpm=77.0, accuracy=96.0, efficiency=91.0, total_chars=240
+        )
 
-        texts = [label.text() for label in widget.findChildren(QLabel)]
-        assert "Best WPM:" in texts
-        assert "77.0" in texts
+        shown = card_tiles(dialog(db), "Personal Bests")
+
+        assert {name: tile.value.text() for name, tile in shown.items()} == {
+            "Speed": "77.0 WPM", "Accuracy": "96.0%", "Efficiency": "91.0%", "Characters": "240",
+        }
+        assert {tile.note.text() for tile in shown.values()} == {"Mar 1, 2026"}
 
     def test_a_session_scoring_zero_still_counts_as_having_bests(self, dialog, db):
         insert_session_at(db, datetime.now().isoformat(), wpm=0.0, accuracy=0.0, efficiency=0.0)
-        widget = dialog(db)
 
-        texts = [label.text() for label in widget.findChildren(QLabel)]
-        assert not any("No personal bests yet" in text for text in texts)
-        assert "Best WPM:" in texts
+        shown = card_tiles(dialog(db), "Personal Bests")
 
-    def test_the_current_and_longest_streak_are_shown(self, dialog, db):
-        insert_session_at(db, (datetime.now() - timedelta(days=1)).isoformat())
+        assert shown["Speed"].value.text() == "0.0 WPM"
+
+    def test_gains_are_green_and_losses_are_red(self, dialog, db):
+        insert_session_at(db, "2026-03-01T10:00:00", wpm=40.0, accuracy=97.0)
+        insert_session_at(db, "2026-03-02T10:00:00", wpm=50.0, accuracy=95.0)
+
+        shown = card_tiles(dialog(db), "First Sessions Compared With Latest")
+
+        assert shown["Speed"].value.text() == "+10.0 WPM"
+        assert styles.SUCCESS in shown["Speed"].value.styleSheet()
+        assert shown["Accuracy"].value.text() == "-2.0%"
+        assert styles.DANGER in shown["Accuracy"].value.styleSheet()
+
+    def test_no_change_is_neither_green_nor_red(self, dialog, db):
+        for day in (1, 2):
+            insert_session_at(db, f"2026-03-0{day}T10:00:00")
+
+        shown = card_tiles(dialog(db), "First Sessions Compared With Latest")
+
+        assert styles.TEXT_PRIMARY in shown["Speed"].value.styleSheet()
+
+    def test_one_session_is_not_compared_with_itself(self, dialog, db):
         insert_session_at(db, datetime.now().isoformat())
+
+        headings = [card.heading.text() for card in dialog(db).findChildren(Card)]
+
+        assert "First Sessions Compared With Latest" not in headings
+
+    def test_the_streak_and_recent_days_are_shown(self, dialog, db):
+        for offset in (0, 1, 5, 40):
+            insert_session_at(db, (datetime.now() - timedelta(days=offset)).isoformat())
         db.update_streaks()
         widget = dialog(db)
 
-        texts = [label.text() for label in widget.findChildren(QLabel)]
-        assert "Current Streak: 2 days" in texts
-        assert "Longest Streak: 2 days" in texts
+        shown = card_tiles(widget, "Daily Practice")
 
-    def test_streak_history_lists_the_recorded_days(self, dialog, db):
-        insert_session_at(db, datetime.now().isoformat())
-        db.update_streaks()
-        widget = dialog(db)
-
-        browsers = [b.toPlainText() for b in widget.findChildren(QTextBrowser)]
-        assert any("Recent Streak History" in text for text in browsers)
+        assert shown["Current Streak"].value.text() == "2 days"
+        assert shown["Longest Streak"].value.text() == "2 days"
+        assert shown["Last 14 Days"].value.text() == "3 practiced"
+        (strip,) = widget.findChildren(ActivityStrip)
+        assert strip.days[-1].sessions == 1
 
     def test_a_database_with_sessions_but_no_streak_rows_still_renders(self, dialog, db):
         insert_session_at(db, datetime.now().isoformat())
 
-        widget = dialog(db)
+        assert card_tiles(dialog(db), "Daily Practice")["Current Streak"].value.text() == "0 days"
 
-        texts = [label.text() for label in widget.findChildren(QLabel)]
-        assert "Current Streak: 0 days" in texts
+    def test_a_single_day_is_not_plural(self):
+        assert [count_days(days) for days in (0, 1, 2)] == ["0 days", "1 day", "2 days"]

@@ -242,7 +242,7 @@ class TestSampleLength:
             main_window, "generate_mixed_text", lambda length: requested.append(length) or "regenerated"
         )
 
-        window.word_count_combo.setCurrentText("100")
+        window.word_count_combo.setCurrentIndex(window.word_count_combo.findData(100))
 
         assert window.text_length == 100
         assert requested == [100]
@@ -329,6 +329,58 @@ class TestWindowSizing:
         assert window.width() >= window.minimumWidth()
 
 
+    def test_turning_the_camera_on_does_not_resize_the_window(self, qapp, window):
+        window.show()
+        qapp.processEvents()
+        before = window.height()
+
+        window.camera_panel.preview.show()
+        window.camera_panel.set_feedback("Keys calibrated. Start typing.", "#fff")
+        qapp.processEvents()
+
+        assert window.height() == before
+
+
+def live_stats(window):
+    return (
+        window.speed_value.text(), window.accuracy_value.text(), window.time_value.text()
+    )
+
+
+class TestLiveStatsDisplay:
+    def test_nothing_is_shown_before_typing(self, window):
+        assert live_stats(window) == (main_window.NO_VALUE,) * 3
+
+    def test_the_figures_are_rounded(self, window):
+        window.start_time = 1.0
+
+        window.stats_updated.emit("42.61", "97.50%", "75s")
+
+        assert live_stats(window) == ("43", "98%", "1:15")
+
+    def test_the_first_seconds_show_only_the_clock(self, window):
+        window.start_time = 1.0
+
+        window.stats_updated.emit("600.00", "100.00%", "1s")
+
+        assert live_stats(window) == (main_window.NO_VALUE, main_window.NO_VALUE, "0:01")
+
+    def test_resetting_clears_them(self, window):
+        window.start_practice()
+        window.stats_updated.emit("42.00", "97.00%", "9s")
+
+        window.reset_practice()
+
+        assert live_stats(window) == (main_window.NO_VALUE,) * 3
+
+    def test_the_cursor_starts_in_the_typing_box(self, qapp, window):
+        window.show()
+        qapp.processEvents()
+
+        assert window.focusWidget() is window.input_edit
+        assert window.text_label.focusPolicy() == Qt.NoFocus
+
+
 class TestLiveStats:
     def test_stats_before_the_session_starts_are_ignored(self, window):
         received = []
@@ -398,7 +450,7 @@ class TestMessageBox:
         assert len(shown) == 1
         dialog = shown[0]
         assert dialog.windowTitle() == "A title"
-        assert [label.text() for label in dialog.findChildren(QLabel)] == ["A message"]
+        assert [label.text() for label in dialog.findChildren(QLabel)] == ["A title", "A message"]
 
 
 class TestPressAttribution:
@@ -679,6 +731,20 @@ class TestWrongFingersInTheText:
         type_text(tracking_window, "t")
 
         assert state_at(tracking_window, 0) == RIGHT_FINGER
+
+
+class TestWrongSpaces:
+    def test_a_wrong_key_in_place_of_a_space_is_visible(self, window):
+        position = SAMPLE.index(" ")
+        type_text(window, SAMPLE[:position] + "x")
+        cursor = window.text_label.textCursor()
+        cursor.setPosition(position + 1)
+
+        background = cursor.charFormat().background().color().name()
+        assert background == main_window.styles.DANGER_MUTED
+
+        type_text(window, SAMPLE[: position + 1])
+        assert cursor.charFormat().background().style() == Qt.NoBrush
 
 
 class TestReadingAhead:

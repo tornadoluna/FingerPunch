@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import time
 
-from PySide6.QtCore import QTimer, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import (
     QCloseEvent,
     QColor,
@@ -12,13 +12,10 @@ from PySide6.QtGui import (
     QTextCursor,
 )
 from PySide6.QtWidgets import (
-    QComboBox,
     QDialog,
-    QGroupBox,
     QHBoxLayout,
     QLabel,
     QProgressBar,
-    QPushButton,
     QSizePolicy,
     QTextBrowser,
     QVBoxLayout,
@@ -42,25 +39,39 @@ from fingerpunch.ui.camera_panel import CALIBRATE_HINT, CameraPanel
 from fingerpunch.ui.finger_guide import FingerGuide
 from fingerpunch.ui.history_dialog import HistoryDialog
 from fingerpunch.ui.results_dialog import NEW_TEXT_RESULT, ResultsDialog
-from fingerpunch.ui.widgets import TypingInput, show_message
+from fingerpunch.ui.widgets import (
+    Card,
+    ComboBox,
+    TypingInput,
+    make_button,
+    make_label,
+    show_message,
+)
 
 logger = logging.getLogger(__name__)
 
 
 TRACKING_HINT = "Start finger tracking below to have your fingers checked."
+WORD_COUNTS: tuple[int, ...] = (10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 150, 200, 300, 500)
+NO_VALUE = "\u2013"
+MIN_SPEED_SECONDS = 2
 
 
-def _character_format(color: str | None, underlined: bool = False) -> QTextCharFormat:
+def _character_format(
+    color: str | None, underlined: bool = False, background: str | None = None
+) -> QTextCharFormat:
     text_format = QTextCharFormat()
     text_format.setForeground(QColor(color) if color else QColor(styles.TEXT_PRIMARY))
     text_format.setFontUnderline(underlined)
+    if background is not None:
+        text_format.setBackground(QColor(background))
     return text_format
 
 
 _CHARACTER_FORMATS = {
     "untyped": _character_format(None),
     "correct": _character_format(styles.SUCCESS),
-    "incorrect": _character_format(styles.DANGER),
+    "incorrect": _character_format(styles.DANGER, background=styles.DANGER_MUTED),
     "wrong_finger": _character_format(styles.WARNING, underlined=True),
 }
 
@@ -82,10 +93,11 @@ class TypingPracticeApp(QWidget):
         self.is_done: bool = False
         self.last_wpm: str = "0"
         self.last_accuracy: str = "0%"
-        self.last_scroll_position: int = 0
         self.progress_bar = QProgressBar()
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
+        self.progress_bar.setTextVisible(False)
+        self.progress_bar.setFixedHeight(6)
         self.progress_bar.setStyleSheet(styles.PROGRESS_BAR_STYLE)
         self.data_manager = DataManager()
         self.attributor = PressAttributor()
@@ -103,9 +115,9 @@ class TypingPracticeApp(QWidget):
         main_layout = QVBoxLayout()
         main_layout.setSpacing(16)
         main_layout.setContentsMargins(24, 24, 24, 24)
-        main_layout.addWidget(self._build_sample_group())
-        main_layout.addWidget(self._build_input_group())
-        main_layout.addWidget(self._build_control_group())
+        main_layout.addLayout(self._build_header())
+        main_layout.addWidget(self._build_sample_card())
+        main_layout.addWidget(self._build_input_card())
         self.camera_panel = CameraPanel(settings=self.data_manager)
         self.camera_panel.landmarks_ready.connect(self.receive_landmarks)
         self.camera_panel.keyboard_changed.connect(self.receive_keyboard)
@@ -116,6 +128,8 @@ class TypingPracticeApp(QWidget):
         self.resize(900, 760)
         self._refresh_hint()
         self._update_guide()
+        self.stats_updated.connect(self._show_live_stats)
+        self.input_edit.setFocus()
 
     @property
     def sample_text(self) -> str:
@@ -129,117 +143,88 @@ class TypingPracticeApp(QWidget):
         self.text_label.setPlainText(text)
         self._update_guide()
 
-    def _build_sample_group(self) -> QGroupBox:
-        group = QGroupBox("SAMPLE TEXT")
-        group.setFont(styles.ui_font(11, QFont.Weight.DemiBold))
-        group.setStyleSheet(styles.panel_style())
+    def _build_header(self) -> QHBoxLayout:
+        row = QHBoxLayout()
+        row.setSpacing(10)
 
-        layout = QVBoxLayout()
-        layout.setContentsMargins(16, 20, 16, 16)
+        self.speed_value = self._add_live_stat(row, "WPM")
+        self.accuracy_value = self._add_live_stat(row, "Accuracy")
+        self.time_value = self._add_live_stat(row, "Time")
+        row.addStretch()
+
+        self.start_button = make_button("Start", styles.primary_button_style())
+        self.start_button.clicked.connect(self.start_practice)
+        self.reset_button = make_button("Reset", styles.secondary_button_style())
+        self.reset_button.clicked.connect(self.reset_practice)
+        self.history_button = make_button("View History", styles.secondary_button_style())
+        self.history_button.clicked.connect(self.show_history_dialog)
+        for button in (self.start_button, self.reset_button, self.history_button):
+            row.addWidget(button)
+        return row
+
+    @staticmethod
+    def _add_live_stat(row: QHBoxLayout, name: str) -> QLabel:
+        value = make_label(NO_VALUE, 20, styles.TEXT_PRIMARY, QFont.Weight.Bold)
+        value.setMinimumWidth(64)
+        column = QVBoxLayout()
+        column.setSpacing(0)
+        column.addWidget(value)
+        column.addWidget(make_label(name, 10))
+        row.addLayout(column)
+        row.addSpacing(14)
+        return value
+
+    def _build_sample_card(self) -> Card:
+        card = Card("Sample Text")
+
+        self.word_count_combo = ComboBox(min_width=76)
+        for count in WORD_COUNTS:
+            self.word_count_combo.addItem(f"{count} words", count)
+        self.word_count_combo.setCurrentIndex(WORD_COUNTS.index(self.text_length))
+        self.word_count_combo.setToolTip("Number of words in the sample text")
+        self.word_count_combo.currentIndexChanged.connect(self.on_word_count_changed)
+        card.header.addWidget(self.word_count_combo)
+
+        self.new_text_button = make_button("New Text", styles.secondary_button_style())
+        self.new_text_button.clicked.connect(self.load_new_sample_text)
+        card.header.addWidget(self.new_text_button)
 
         self.text_label = QTextBrowser()
         self.text_label.setPlainText(self._sample_text)
         self.text_label.setFont(styles.ui_font(16))
-        self.text_label.setStyleSheet(styles.text_surface_style())
-        self.text_label.setReadOnly(True)
-        self.text_label.setMinimumHeight(124)
+        self.text_label.setStyleSheet(styles.text_surface_style(padding=12))
+        self.text_label.setFocusPolicy(Qt.NoFocus)
+        self.text_label.setMinimumHeight(128)
         self.text_label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        layout.addWidget(self.text_label)
-        layout.addWidget(self.progress_bar)
-        layout.addSpacing(6)
+        card.body.addWidget(self.text_label, 1)
+        card.body.addWidget(self.progress_bar)
         self.guide = FingerGuide()
-        layout.addWidget(self.guide)
+        card.body.addWidget(self.guide)
+        return card
 
-        group.setLayout(layout)
-        return group
-
-    def _build_input_group(self) -> QGroupBox:
-        group = QGroupBox("YOUR TYPING")
-        group.setFont(styles.ui_font(11, QFont.Weight.DemiBold))
-        group.setStyleSheet(styles.panel_style())
-
-        layout = QVBoxLayout()
-        layout.setContentsMargins(16, 20, 16, 16)
-
+    def _build_input_card(self) -> Card:
+        card = Card("Your Typing")
         self.input_edit = TypingInput()
         self.input_edit.setFont(styles.ui_font(16))
-        self.input_edit.setStyleSheet(styles.text_surface_style())
+        self.input_edit.setStyleSheet(styles.text_surface_style(padding=12))
+        self.input_edit.setPlaceholderText("Start typing here. The clock starts with your first key.")
         self.input_edit.setMinimumHeight(76)
         self.input_edit.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.input_edit.textChanged.connect(self.check_progress)
         self.input_edit.key_pressed.connect(self.receive_keystroke)
-        layout.addWidget(self.input_edit)
+        card.body.addWidget(self.input_edit)
+        return card
 
-        group.setLayout(layout)
-        return group
-
-    def _build_control_group(self) -> QGroupBox:
-        group = QGroupBox("CONTROLS")
-        group.setFont(styles.ui_font(11, QFont.Weight.DemiBold))
-        group.setStyleSheet(styles.panel_style())
-
-        layout = QVBoxLayout()
-        layout.setContentsMargins(16, 20, 16, 16)
-        layout.addLayout(self._build_length_row())
-        layout.addLayout(self._build_button_row())
-
-        group.setLayout(layout)
-        group.setMinimumHeight(120)
-        return group
-
-    def _build_length_row(self) -> QHBoxLayout:
-        row = QHBoxLayout()
-        row.setSpacing(15)
-
-        label = QLabel("Sample Text Length:")
-        label.setFont(styles.ui_font(12))
-        label.setStyleSheet(styles.label_style(styles.TEXT_SECONDARY))
-        row.addWidget(label)
-
-        self.word_count_combo = QComboBox()
-        self.word_count_combo.setFont(styles.ui_font(12))
-        self.word_count_combo.setStyleSheet(styles.combo_box_style())
-        self.word_count_combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        self.word_count_combo.addItems(
-            ["10", "20", "30", "40", "50", "60", "70", "80", "90", "100", "150", "200", "300", "500"]
-        )
-        self.word_count_combo.setCurrentText("50")
-        self.word_count_combo.setToolTip("Select the number of words for the sample text")
-        self.word_count_combo.currentTextChanged.connect(self.on_word_count_changed)
-        row.addWidget(self.word_count_combo)
-        row.addStretch()
-        return row
-
-    def _build_button_row(self) -> QHBoxLayout:
-        row = QHBoxLayout()
-        row.setSpacing(12)
-
-        self.start_button = QPushButton("Start")
-        self.start_button.setFont(styles.ui_font(12, QFont.Weight.DemiBold))
-        self.start_button.setStyleSheet(styles.primary_button_style())
-        self.start_button.clicked.connect(self.start_practice)
-        row.addWidget(self.start_button)
-
-        self.reset_button = QPushButton("Reset")
-        self.reset_button.setFont(styles.ui_font(12, QFont.Weight.DemiBold))
-        self.reset_button.setStyleSheet(styles.secondary_button_style())
-        self.reset_button.clicked.connect(self.reset_practice)
-        row.addWidget(self.reset_button)
-
-        self.new_text_button = QPushButton("New Text")
-        self.new_text_button.setFont(styles.ui_font(12, QFont.Weight.DemiBold))
-        self.new_text_button.setStyleSheet(styles.secondary_button_style())
-        self.new_text_button.clicked.connect(self.load_new_sample_text)
-        row.addWidget(self.new_text_button)
-
-        self.history_button = QPushButton("View History")
-        self.history_button.setFont(styles.ui_font(12, QFont.Weight.DemiBold))
-        self.history_button.setStyleSheet(styles.secondary_button_style(min_width=120))
-        self.history_button.clicked.connect(self.show_history_dialog)
-        row.addWidget(self.history_button)
-
-        row.addStretch()
-        return row
+    def _show_live_stats(self, wpm: str, accuracy: str, elapsed: str) -> None:
+        if self.start_time is None:
+            for label in (self.speed_value, self.accuracy_value, self.time_value):
+                label.setText(NO_VALUE)
+            return
+        seconds = int(elapsed.rstrip("s"))
+        steady = seconds >= MIN_SPEED_SECONDS
+        self.speed_value.setText(f"{float(wpm):.0f}" if steady else NO_VALUE)
+        self.accuracy_value.setText(f"{float(accuracy.rstrip('%')):.0f}%" if steady else NO_VALUE)
+        self.time_value.setText(f"{seconds // 60}:{seconds % 60:02d}")
 
     def start_practice(self) -> None:
         if not self.start_time:
@@ -320,8 +305,8 @@ class TypingPracticeApp(QWidget):
         self.sample_text = generate_mixed_text(length=self.text_length)
         self.reset_practice()
 
-    def on_word_count_changed(self, text: str) -> None:
-        self.text_length = int(text)
+    def on_word_count_changed(self, position: int) -> None:
+        self.text_length = self.word_count_combo.itemData(position)
         self.load_new_sample_text()
 
     def update_time(self) -> None:

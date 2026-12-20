@@ -16,7 +16,7 @@ from fingerpunch.camera.keyboard import KeyboardMap
 from fingerpunch.camera.landmarks import LandmarkSnapshot
 from fingerpunch.finger_map import Hand
 from fingerpunch.ui import styles
-from fingerpunch.ui.widgets import TypingInput
+from fingerpunch.ui.widgets import TypingInput, make_button
 
 CALIBRATION_KEYS = "fjqpa;zmtucl"
 INSTRUCTION = (
@@ -55,7 +55,8 @@ class CalibrationDialog(QDialog):
 
         self.keys_input = TypingInput()
         self.keys_input.setReadOnly(True)
-        self.keys_input.setFixedHeight(48)
+        self.keys_input.setFont(styles.ui_font(11))
+        self.keys_input.setFixedHeight(40)
         self.keys_input.setStyleSheet(styles.text_surface_style(padding=8))
         self.keys_input.setPlaceholderText("Click here if your key presses are not noticed")
         self.keys_input.key_pressed.connect(self.receive_key)
@@ -98,9 +99,7 @@ class CalibrationDialog(QDialog):
 
     @staticmethod
     def _button(text: str) -> QPushButton:
-        button = QPushButton(text)
-        button.setFont(styles.ui_font(12, QFont.Weight.DemiBold))
-        button.setStyleSheet(styles.secondary_button_style())
+        button = make_button(text, styles.secondary_button_style())
         button.setAutoDefault(False)
         return button
 

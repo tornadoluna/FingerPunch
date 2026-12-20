@@ -8,6 +8,7 @@ from PySide6.QtGui import QFont, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QDialog,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -27,6 +28,7 @@ from fingerpunch.camera.devices import (
     saved_resolution,
 )
 from fingerpunch.camera.image import frame_to_image
+from fingerpunch.camera.keyboard import KeyboardMap
 from fingerpunch.camera.landmarks import LandmarkSnapshot
 from fingerpunch.camera.model import ModelDownload, ensure_model, is_downloaded
 from fingerpunch.camera.overlay import draw_hands
@@ -34,6 +36,7 @@ from fingerpunch.camera.positioning import NO_FRAMES, SAMPLE_SECONDS, evaluate
 from fingerpunch.camera.source import Frame, OpenCVCamera
 from fingerpunch.camera.worker import CameraController
 from fingerpunch.ui import styles
+from fingerpunch.ui.calibration_dialog import CalibrationDialog
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +64,9 @@ LIVE_MESSAGE = "Camera live"
 NO_DEVICES_MESSAGE = "No cameras detected"
 PREPARING_TRACKING_MESSAGE = "Preparing hand tracking..."
 CHECKING_MESSAGE = "Checking positioning, hold your hands over the keyboard..."
-CHECK_NEEDS_TRACKING = "Turn on Track hands first."
+CHECK_NEEDS_TRACKING = "Turn on Track hands and enable the camera first."
+CALIBRATE_HINT = "Press Calibrate Keys to get finger feedback."
+CALIBRATED_MESSAGE = "Keys calibrated. Start typing."
 TRACKING_READY_MESSAGE = "Hand tracking ready. Enable the camera to start."
 DOWNLOADING_MESSAGE = "Downloading the hand tracking model ({percent}%)..."
 NO_FRAMES_REPORT = NO_FRAMES
@@ -71,6 +76,7 @@ class CameraPanel(QGroupBox):
     frame_ready = Signal(object)
     landmarks_ready = Signal(object)
     positioning_checked = Signal(object)
+    keyboard_changed = Signal(object)
 
     def __init__(
         self,
@@ -90,6 +96,7 @@ class CameraPanel(QGroupBox):
         self.track_hands = False
         self._landmarks: LandmarkSnapshot | None = None
         self._collecting: list[LandmarkSnapshot] | None = None
+        self.keyboard: KeyboardMap | None = None
         self._status_held = False
         self._download_thread: QThread | None = None
         self._download: ModelDownload | None = None
@@ -209,6 +216,12 @@ class CameraPanel(QGroupBox):
         check_row.setSpacing(8)
         check_row.addWidget(self._field_label("", width=72))
         check_row.addWidget(self.check_button)
+
+        self.calibrate_button = QPushButton("Calibrate Keys")
+        self.calibrate_button.setFont(styles.ui_font(12, QFont.Weight.DemiBold))
+        self.calibrate_button.setStyleSheet(styles.secondary_button_style(min_width=120))
+        self.calibrate_button.clicked.connect(self.calibrate_keys)
+        check_row.addWidget(self.calibrate_button)
         check_row.addStretch()
         column.addLayout(check_row)
 
@@ -322,7 +335,29 @@ class CameraPanel(QGroupBox):
         self._landmarks = snapshot
         if self._collecting is not None:
             self._collecting.append(snapshot)
+        if self.keyboard is None and not self.feedback.text():
+            self.set_feedback(CALIBRATE_HINT, styles.TEXT_SECONDARY)
         self.landmarks_ready.emit(snapshot)
+
+    def calibrate_keys(self) -> None:
+        if not self.is_tracking:
+            self._set_status(CHECK_NEEDS_TRACKING, styles.WARNING)
+            return
+
+        dialog = CalibrationDialog(self)
+        self.landmarks_ready.connect(dialog.receive_landmarks)
+        self._controller.failed.connect(dialog.reject)
+        accepted = dialog.exec() == QDialog.Accepted
+        self.landmarks_ready.disconnect(dialog.receive_landmarks)
+        if accepted:
+            self._set_keyboard(dialog.keyboard)
+            self.set_feedback(CALIBRATED_MESSAGE, styles.SUCCESS)
+        dialog.deleteLater()
+
+    def _set_keyboard(self, keyboard: KeyboardMap | None) -> None:
+        self.keyboard = keyboard
+        self.clear_feedback()
+        self.keyboard_changed.emit(keyboard)
 
     def check_positioning(self) -> None:
         if not (self.track_hands and self.toggle.isChecked()):
@@ -355,6 +390,7 @@ class CameraPanel(QGroupBox):
 
         self.resolution = tuple(resolution)
         remember_resolution(self._settings, self.resolution)
+        self._set_keyboard(None)
         self._rebuild_controller()
 
     def _on_device_changed(self, position: int) -> None:
@@ -367,6 +403,7 @@ class CameraPanel(QGroupBox):
         self._release_status()
         self.device_index = index
         remember_device_index(self._settings, index)
+        self._set_keyboard(None)
         if self.device_combo.findData(index) == -1:
             self.device_combo.blockSignals(True)
             self.device_combo.addItem(self._device_title(index), index)

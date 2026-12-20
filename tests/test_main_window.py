@@ -14,7 +14,7 @@ from PySide6.QtWidgets import QDialog, QLabel
 
 from fingerpunch.ui import main_window
 from fingerpunch.ui.results_dialog import NEW_TEXT_RESULT
-from tests import test_attribution as attribution
+from tests import hands
 from tests.conftest import SAMPLE
 
 
@@ -23,17 +23,15 @@ def tracking_window(window, monkeypatch):
     monkeypatch.setattr(
         type(window.camera_panel), "is_tracking", property(lambda panel: True)
     )
+    window.camera_panel.keyboard_changed.emit(hands.KEYBOARD)
     return window
 
 
-def play_press(window, character, finger, at=6):
-    frames = attribution.flat()
-    if finger is not None:
-        attribution.press(frames, finger, at)
-    snapshots = attribution.build(frames, start=10.0 + len(window.attributions) * 100.0)
-    window.receive_keystroke(character, snapshots[at].timestamp)
-    for snapshot in snapshots:
-        window.receive_landmarks(snapshot)
+def play_press(window, character, finger):
+    at = 10.0 + len(window.attributions) * 100.0
+    window.receive_keystroke(character, at)
+    for item in hands.pressing(finger, character, at):
+        window.receive_landmarks(item)
 
 
 def type_text(window, text):
@@ -424,32 +422,32 @@ class TestPressAttribution:
         assert tracking_window.attributor.pending == 1
 
     def test_a_press_is_attributed_and_shown(self, tracking_window):
-        play_press(tracking_window, "f", attribution.LEFT_INDEX)
+        play_press(tracking_window, "f", hands.LEFT_INDEX)
 
         assert [item.finger for item in tracking_window.attributions] == [
-            attribution.LEFT_INDEX
+            hands.LEFT_INDEX
         ]
         assert tracking_window.camera_panel.feedback.text() == "'f': left index"
 
     def test_a_correct_press_is_shown_in_the_success_colour(self, tracking_window):
-        play_press(tracking_window, "f", attribution.LEFT_INDEX)
+        play_press(tracking_window, "f", hands.LEFT_INDEX)
 
         assert main_window.styles.SUCCESS in tracking_window.camera_panel.feedback.styleSheet()
 
     def test_a_wrong_press_is_shown_in_the_warning_colour(self, tracking_window):
-        play_press(tracking_window, "y", attribution.LEFT_INDEX)
+        play_press(tracking_window, "y", hands.LEFT_INDEX)
 
         assert main_window.styles.WARNING in tracking_window.camera_panel.feedback.styleSheet()
         assert tracking_window.attributions[0].correct is False
 
     def test_an_unseen_press_is_shown_in_the_muted_colour(self, tracking_window):
-        play_press(tracking_window, "f", None)
+        play_press(tracking_window, "t", None)
 
         assert main_window.styles.TEXT_MUTED in tracking_window.camera_panel.feedback.styleSheet()
         assert tracking_window.attributions[0].finger is None
 
     def test_resetting_clears_the_tally_and_the_feedback(self, tracking_window):
-        play_press(tracking_window, "f", attribution.LEFT_INDEX)
+        play_press(tracking_window, "f", hands.LEFT_INDEX)
 
         tracking_window.reset_practice()
 
@@ -458,13 +456,30 @@ class TestPressAttribution:
         assert tracking_window.camera_panel.feedback.text() == ""
 
     def test_the_report_counts_the_presses_of_the_session(self, tracking_window):
-        play_press(tracking_window, "f", attribution.LEFT_INDEX)
-        play_press(tracking_window, "f", attribution.LEFT_MIDDLE)
+        play_press(tracking_window, "f", hands.LEFT_INDEX)
+        play_press(tracking_window, "t", hands.LEFT_MIDDLE)
 
         report = tracking_window.finger_report()
 
         assert report.attributed == 2
         assert report.correct == 1
+
+    def test_the_space_bar_is_not_judged(self, tracking_window):
+        tracking_window.receive_keystroke(" ", 1.0)
+
+        assert tracking_window.attributor.pending == 0
+
+    def test_nothing_is_judged_once_the_calibration_is_dropped(self, tracking_window):
+        tracking_window.camera_panel.keyboard_changed.emit(None)
+
+        tracking_window.receive_keystroke("f", 1.0)
+
+        assert tracking_window.attributor.pending == 0
+
+    def test_resetting_keeps_the_calibration(self, tracking_window):
+        tracking_window.reset_practice()
+
+        assert tracking_window.attributor.keyboard == hands.KEYBOARD
 
     def test_the_report_flushes_a_keystroke_the_camera_never_caught_up_with(
         self, tracking_window
@@ -482,7 +497,7 @@ class TestPressAttribution:
     def test_finishing_a_session_hands_the_report_to_the_dialog(
         self, tracking_window, results_dialog
     ):
-        play_press(tracking_window, "f", attribution.LEFT_INDEX)
+        play_press(tracking_window, "f", hands.LEFT_INDEX)
         type_text(tracking_window, SAMPLE)
 
         report = results_dialog.call_args[0][2]

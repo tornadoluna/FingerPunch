@@ -2,8 +2,8 @@ import sqlite3
 import time
 
 import pytest
-from PySide6.QtCore import QMimeData, Qt
-from PySide6.QtGui import QKeySequence
+from PySide6.QtCore import QEvent, QMimeData, Qt
+from PySide6.QtGui import QKeyEvent, QKeySequence
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -176,6 +176,16 @@ class TestKeystrokesAreReported:
         QTest.keyClick(typing_input, Qt.Key_Shift)
 
         assert seen == []
+
+    def test_a_held_key_is_reported_once(self, typing_input):
+        seen = []
+        typing_input.key_pressed.connect(lambda text, at: seen.append(text))
+
+        for repeated in (False, True, True):
+            event = QKeyEvent(QEvent.KeyPress, Qt.Key_F, Qt.NoModifier, "f", repeated)
+            QApplication.sendEvent(typing_input, event)
+
+        assert seen == ["f"]
 
     def test_the_key_still_reaches_the_document(self, typing_input):
         QTest.keyClicks(typing_input, "fj")

@@ -26,7 +26,7 @@ class TypingInput(QTextEdit):
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         text = event.text()
-        if text and text.isprintable():
+        if text and text.isprintable() and not event.isAutoRepeat():
             self.key_pressed.emit(text, time.monotonic())
         super().keyPressEvent(event)
 

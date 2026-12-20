@@ -3,6 +3,7 @@ import time
 import numpy as np
 import pytest
 from PySide6.QtCore import QObject, Signal
+from PySide6.QtWidgets import QDialog
 
 from fingerpunch.camera.devices import CameraDevice
 from fingerpunch.camera.image import frame_to_image
@@ -16,6 +17,7 @@ from fingerpunch.ui.camera_panel import (
     STARTING_MESSAGE,
     CameraPanel,
 )
+from tests.hands import KEYBOARD
 
 
 class FakeController(QObject):
@@ -821,3 +823,85 @@ class TestSelectingAnUnlistedDevice:
         panel._select_device(2)
 
         assert panel.device_combo.count() == before
+
+
+class FakeCalibration(QDialog):
+    outcome = QDialog.Accepted
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.keyboard = KEYBOARD
+        self.snapshots = []
+
+    def receive_landmarks(self, snapshot):
+        self.snapshots.append(snapshot)
+
+    def exec(self):
+        panel = self.parent()
+        panel._controller.landmarks_ready.emit(LandmarkSnapshot(1.0, ()))
+        assert len(self.snapshots) == 1
+        return self.outcome
+
+
+@pytest.fixture
+def tracking_panel(panel, monkeypatch):
+    monkeypatch.setattr(camera_panel, "CalibrationDialog", FakeCalibration)
+    panel._apply_tracking(True)
+    panel.toggle.setChecked(True)
+    return panel
+
+
+class TestCalibratingKeys:
+    def test_it_needs_live_tracking(self, panel):
+        panel.calibrate_button.click()
+
+        assert panel.status.text() == camera_panel.CHECK_NEEDS_TRACKING
+        assert panel.keyboard is None
+
+    def test_tracking_without_a_calibration_says_what_to_do(self, tracking_panel):
+        tracking_panel._controller.landmarks_ready.emit(LandmarkSnapshot(1.0, ()))
+
+        assert tracking_panel.feedback.text() == camera_panel.CALIBRATE_HINT
+
+    def test_a_finished_calibration_is_announced(self, tracking_panel):
+        seen = []
+        tracking_panel.keyboard_changed.connect(seen.append)
+
+        tracking_panel.calibrate_button.click()
+
+        assert tracking_panel.keyboard == KEYBOARD
+        assert seen == [KEYBOARD]
+        assert tracking_panel.feedback.text() == camera_panel.CALIBRATED_MESSAGE
+
+    def test_a_cancelled_calibration_keeps_the_previous_one(self, tracking_panel, monkeypatch):
+        tracking_panel.calibrate_button.click()
+        monkeypatch.setattr(FakeCalibration, "outcome", QDialog.Rejected)
+        seen = []
+        tracking_panel.keyboard_changed.connect(seen.append)
+
+        tracking_panel.calibrate_button.click()
+
+        assert tracking_panel.keyboard == KEYBOARD
+        assert seen == []
+
+    def test_changing_the_resolution_drops_the_calibration(self, tracking_panel):
+        tracking_panel.calibrate_button.click()
+
+        tracking_panel.resolution_combo.setCurrentIndex(0)
+
+        assert tracking_panel.keyboard is None
+
+    def test_changing_the_camera_drops_the_calibration(self, tracking_panel):
+        tracking_panel.calibrate_button.click()
+
+        tracking_panel._select_device(2)
+
+        assert tracking_panel.keyboard is None
+
+    def test_restarting_the_camera_keeps_the_calibration(self, tracking_panel):
+        tracking_panel.calibrate_button.click()
+
+        tracking_panel.toggle.setChecked(False)
+        tracking_panel.toggle.setChecked(True)
+
+        assert tracking_panel.keyboard == KEYBOARD

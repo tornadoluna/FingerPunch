@@ -39,7 +39,7 @@ As someone who developed the inefficient habit of "fingerpunching" - typing with
 - Reset Functionality: "Try Again" and "New Text" options
 - Text Customization: Adjustable word count (10-500 words)
 - Professional UI: Modern, responsive design with dynamic resizing
-- Automated Testing: 798 pytest tests with 99% coverage, enforced in CI (see Testing & Quality below)
+- Automated Testing: 843 pytest tests with 99% coverage, enforced in CI (see Testing & Quality below)
 - Data Persistence: SQLite database for session history and progress tracking
 - History Viewer: View past sessions with detailed statistics and trends
 - Performance Charts: Visual graphs showing WPM and accuracy progress over time
@@ -51,14 +51,14 @@ As someone who developed the inefficient habit of "fingerpunching" - typing with
 - Error Handling: Storage failures are reported in the interface rather than crashing, and a failed save still shows your results
 - Logging: Rotating log file beside the database, with unhandled exceptions recorded
 - Incremental Rendering: Only the characters that changed are repainted, so keystroke cost stays flat as sample length grows
-- Press Attribution: With the camera on, each keystroke is matched to the finger that actually pressed it and compared against the finger that should have, live during the session and summarised at the end
+- Press Attribution: After a 12-key calibration, each letter key is matched to the finger nearest to it in the camera picture and compared against the finger that should have pressed it, live during the session and summarised at the end
 
 ### In Development
 - Camera Integration: OpenCV camera feed capture with MediaPipe finger processing
   - Finger Mapping: standard QWERTY touch-typing assignment, key to expected finger (done)
   - Camera capture: opt-in live preview, read on a worker thread, with device selection (done)
   - Hand landmarks: MediaPipe hand tracking with a live skeleton overlay (done)
-  - Press attribution: each keystroke matched to the finger that pressed it, with live feedback (done)
+  - Press attribution: key positions learned by calibration, with live feedback (done)
   - Per-finger history stored across sessions (not yet started)
 
 ### Future Enhancements
@@ -196,9 +196,7 @@ thread, not the interface thread.
 **Check Positioning** samples a few seconds of tracking and says what is wrong
 in words: which hand is missing, which edge your fingers are leaving, whether
 detection is unsteady or the light is poor. It checks that the camera can see
-your hands, not that it can see the keyboard - the app never needs to see the
-keys, because the correct finger for each key is a fixed table and the keystroke
-timing comes from the interface.
+your fingertips and knuckles; wrists may be outside the picture.
 
 Detection runs only when you press the button, so no camera is opened without
 you asking for it, and a device is listed only if it actually delivers a frame
@@ -212,34 +210,38 @@ logged, since asking is not the same as receiving.
 
 Some devices advertise MJPG but produce a stream libjpeg cannot decode cleanly.
 The camera checks the first few frames when it opens, and falls back to the
-driver's own format if they come back damaged, so a bad MJPG implementation
-costs a moment at startup rather than a broken picture and a flooded log.
+driver's own format if they come back damaged. That fallback is limited to
+640x480, because raw video at 720p can drop to 7 frames per second, which is too
+slow to follow typing.
 
 ### Finger Feedback While You Type
-With **Track hands** on and the camera enabled, every keystroke is matched to
-the finger that pressed it. The line under the preview names the key and the
-finger, in green when it was the right one and amber when it was not, for
-example `'y': used left index, expected right index`.
+1. Enable the camera and tick **Track hands**.
+2. Press **Calibrate Keys** and press the 12 keys it shows, using the index
+   finger it names for each one.
+3. Start typing. The line under the preview names the key and the finger, in
+   green when it was the right one and amber when it was not, for example
+   `'y': used left index, expected right index`.
 
-The match is made without ever looking at the keyboard. Qt reports the exact
-moment a key went down, the standard QWERTY assignment says which finger owns
-that key, and the camera only has to answer which finger was travelling
-downwards at that moment. A fingertip's position is measured relative to its
-own wrist and scaled by the size of the hand, so moving your whole hand or
-sitting closer to the camera changes nothing; only a finger extending away from
-its own wrist counts as a press.
+Calibration teaches the app where the keys sit in the camera picture. Two or
+three slips are set aside, and a run that does not line up is refused rather
+than used. When a key goes down, the app works out where each fingertip was at
+that moment and names the one nearest to the key. When the finger that should
+have been used is almost as close as the nearest one, or no finger is close to
+the key, it says it could not tell. Those presses are reported as "Presses Not
+Seen" rather than scored as mistakes.
 
-When two fingers descend by a similar amount the app says nothing rather than
-guessing, unless both candidates would give the same verdict - both thumbs on
-the space bar, for instance, where either one is correct. Presses the camera
-could not resolve are counted separately and reported as "Presses Not Seen"
-rather than being scored as mistakes.
+Calibrate again whenever the camera, keyboard or laptop moves. The calibration
+is forgotten when the app closes, and when the camera or resolution changes.
+
+Only letters and `;` `,` `.` `/` are judged. The space bar is not, because
+thumbs rest on it whether or not they pressed it. The method has been checked
+against recordings of one person typing at one desk, so treat the feedback as a
+guide.
 
 The end-of-session dialog adds a **Correct Finger** percentage and names the
-fingers worth practising, ranked by the share of their own keys that some other
-finger reached first. Nothing from the
-camera is written to disk: the database records typing results only, never
-frames or landmarks.
+fingers worth practising, ranked by the share of their keys that another finger
+pressed. Nothing from the camera is written to disk: the database records typing
+results only, never frames or landmarks.
 
 ### Practice Drills (Future)
 - Targeted exercises for the fingers you get wrong most often
@@ -261,6 +263,7 @@ FingerPunch/
 │   │   ├── detector.py           # MediaPipe adapter behind a Protocol
 │   │   ├── overlay.py            # Hand skeleton drawing
 │   │   ├── positioning.py        # Camera positioning assessment
+│   │   ├── keyboard.py           # Key positions learned from calibration
 │   │   ├── attribution.py        # Keystroke to finger matching
 │   │   ├── worker.py             # Frame grabbing thread and its lifecycle
 │   │   └── image.py              # Frame to QImage conversion
@@ -271,6 +274,7 @@ FingerPunch/
 │       ├── results_dialog.py     # End-of-session results
 │       ├── history_dialog.py     # History, analytics, progress
 │       ├── camera_panel.py       # Camera toggle, preview and status
+│       ├── calibration_dialog.py # Prompted key presses for calibration
 │       ├── widgets.py            # Typing input and shared dialogs
 │       └── styles.py             # Shared dark-theme design system
 ├── tests/                        # Test suite
@@ -289,7 +293,10 @@ FingerPunch/
 │   ├── test_detector.py          # MediaPipe adapter behaviour
 │   ├── test_overlay.py           # Skeleton topology and drawing
 │   ├── test_positioning.py       # Positioning assessment
+│   ├── test_keyboard.py          # Key positions and calibration fitting
 │   ├── test_attribution.py       # Press attribution and per-finger tallies
+│   ├── test_calibration_dialog.py # Calibration prompts and outcomes
+│   ├── hands.py                  # Synthetic hands shared by the camera tests
 │   ├── test_stats_incremental.py # Incremental counting vs brute force
 │   ├── test_logging_config.py    # Logging setup and exception hook
 │   ├── test_error_handling.py    # Storage failure boundaries
@@ -315,6 +322,7 @@ FingerPunch/
 - fingerpunch/camera/attribution.py: 100%
 - fingerpunch/camera/devices.py: 100%
 - fingerpunch/camera/image.py: 100%
+- fingerpunch/camera/keyboard.py: 100%
 - fingerpunch/camera/landmarks.py: 100%
 - fingerpunch/camera/overlay.py: 100%
 - fingerpunch/camera/positioning.py: 100%
@@ -323,6 +331,7 @@ FingerPunch/
 - fingerpunch/logging_config.py: 100%
 - fingerpunch/paths.py: 100%
 - fingerpunch/text_diff.py: 100%
+- fingerpunch/ui/calibration_dialog.py: 100%
 - fingerpunch/ui/main_window.py: 100%
 - fingerpunch/ui/results_dialog.py: 100%
 - fingerpunch/ui/widgets.py: 100%
@@ -336,7 +345,7 @@ FingerPunch/
 - fingerpunch/ui/styles.py: 96%
 - fingerpunch/text_generator.py: 95%
 - fingerpunch/camera/model.py: 88%
-- Overall: 99% across 798 automated tests
+- Overall: 99% across 843 automated tests
 
 CI fails if overall coverage drops below 90%. Qt tests run against a real
 widget on the offscreen platform rather than against mocks, so they exercise
@@ -390,7 +399,7 @@ ruff check .
 - Startup Time: < 2 seconds
 - Real-time Updates: 100ms intervals
 - Memory Usage: ~50MB
-- Test Execution: < 1 second for full suite
+- Test Execution: about 30 seconds for the full suite
 
 ### Accuracy Metrics
 - Keystroke Counting: 100% accurate (including backspace)

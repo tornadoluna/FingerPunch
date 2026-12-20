@@ -118,8 +118,9 @@ class TestClipping:
         assert "leaving the" not in messages_of(evaluate(stream()))
 
     def test_every_touched_edge_is_named(self):
-        points = (Point(0.005, 0.005, 0.0),) + tuple(
-            Point(0.995, 0.995, 0.0) for _ in range(LANDMARKS_PER_HAND - 1)
+        points = tuple(
+            Point(0.005, 0.005, 0.0) if index == 8 else Point(0.995, 0.995, 0.0)
+            for index in range(LANDMARKS_PER_HAND)
         )
         hands = (DetectedHand(Hand.LEFT, points, 0.9), hand(Hand.RIGHT, 0.7))
 
@@ -127,6 +128,14 @@ class TestClipping:
 
         for edge in ("left", "right", "top", "bottom"):
             assert f"leaving the {edge}" in messages_of(report)
+
+    def test_a_wrist_outside_the_frame_is_fine(self):
+        hands = tuple(
+            item._replace(points=(Point(0.5, -0.05, 0.0), Point(0.5, 0.0, 0.0)) + item.points[2:])
+            for item in (hand(Hand.LEFT, 0.3), hand(Hand.RIGHT, 0.7))
+        )
+
+        assert evaluate(stream(hands=hands)).ok is True
 
 
 class TestConfidence:

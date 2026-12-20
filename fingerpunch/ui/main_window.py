@@ -32,6 +32,7 @@ from fingerpunch.camera.attribution import (
     feedback_message,
     summarise,
 )
+from fingerpunch.camera.keyboard import KeyboardMap
 from fingerpunch.camera.landmarks import LandmarkSnapshot
 from fingerpunch.data_manager import DataManager, StorageError
 from fingerpunch.stats import StatsWorker
@@ -107,6 +108,7 @@ class TypingPracticeApp(QWidget):
         main_layout.addWidget(self._build_control_group())
         self.camera_panel = CameraPanel(settings=self.data_manager)
         self.camera_panel.landmarks_ready.connect(self.receive_landmarks)
+        self.camera_panel.keyboard_changed.connect(self.receive_keyboard)
         main_layout.addWidget(self.camera_panel)
         main_layout.addStretch()
         self.setLayout(main_layout)
@@ -242,6 +244,9 @@ class TypingPracticeApp(QWidget):
         if self.is_done or not self.camera_panel.is_tracking:
             return
         self.attributor.record_keystroke(timestamp, character)
+
+    def receive_keyboard(self, keyboard: KeyboardMap | None) -> None:
+        self.attributor.keyboard = keyboard
 
     def receive_landmarks(self, snapshot: LandmarkSnapshot) -> None:
         self.attributor.record_snapshot(snapshot)

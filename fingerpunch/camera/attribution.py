@@ -1,43 +1,44 @@
 from __future__ import annotations
 
-import math
 from collections import Counter, deque
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from typing import NamedTuple
 
-from fingerpunch.camera.landmarks import (
-    FINGERTIP_LANDMARKS,
-    DetectedHand,
-    LandmarkSnapshot,
+from fingerpunch.camera.keyboard import (
+    KeyboardMap,
+    KeySample,
+    fit_keyboard,
+    key_position,
 )
-from fingerpunch.finger_map import FINGERS, Finger, Hand, expected_fingers
+from fingerpunch.camera.landmarks import DetectedHand, LandmarkSnapshot
+from fingerpunch.finger_map import FINGERS, Digit, Finger, Hand, expected_fingers
 
-WRIST = 0
-MIDDLE_MCP = 9
-
-LOOKBACK_SECONDS = 0.12
-LOOKAHEAD_SECONDS = 0.08
-FRAME_TOLERANCE = 0.05
-MIN_SAMPLES = 3
-MIN_SCALE = 1e-6
-MIN_DESCENT = 0.02
-MIN_MARGIN = 0.25
+MAX_FRAME_GAP = 0.2
+MAX_REACH = 1.0
+MIN_LEAD = 0.3
 MIN_PRESSES_FOR_ADVICE = 3
-SNAPSHOT_LIMIT = 240
+BUFFER_SECONDS = 1.0
 PENDING_LIMIT = 256
+
+
+class Position(NamedTuple):
+    x: float
+    y: float
 
 
 class Keystroke(NamedTuple):
     timestamp: float
     character: str
-    expected: frozenset[Finger]
+    expected: Finger
 
 
 class Attribution(NamedTuple):
     keystroke: Keystroke
     finger: Finger | None
-    correct: bool
-    confidence: float
+
+    @property
+    def correct(self) -> bool:
+        return self.finger == self.keystroke.expected
 
 
 class FingerCount(NamedTuple):
@@ -70,94 +71,83 @@ class FingerReport(NamedTuple):
         return tuple(scored[:limit])
 
 
-def hand_scale(hand: DetectedHand) -> float:
-    wrist = hand.points[WRIST]
-    knuckle = hand.points[MIDDLE_MCP]
-    return math.hypot(knuckle.x - wrist.x, knuckle.y - wrist.y)
-
-
-def _best_per_side(snapshot: LandmarkSnapshot) -> dict[Hand, DetectedHand]:
+def _fingertips(snapshot: LandmarkSnapshot) -> dict[Finger, Position]:
     best: dict[Hand, DetectedHand] = {}
     for hand in snapshot.hands:
         current = best.get(hand.hand)
         if current is None or hand.confidence > current.confidence:
             best[hand.hand] = hand
-    return best
-
-
-def _series(
-    snapshots: Iterable[LandmarkSnapshot], start: float, end: float
-) -> dict[Finger, list[tuple[float, float]]]:
-    series: dict[Finger, list[tuple[float, float]]] = {}
-    for snapshot in snapshots:
-        if not start <= snapshot.timestamp <= end:
-            continue
-        for hand in _best_per_side(snapshot).values():
-            scale = hand_scale(hand)
-            if scale < MIN_SCALE:
-                continue
-            origin = hand.points[WRIST].y
-            for digit in FINGERTIP_LANDMARKS:
-                extension = (hand.fingertip(digit).y - origin) / scale
-                series.setdefault(Finger(hand.hand, digit), []).append(
-                    (snapshot.timestamp, extension)
-                )
-    return series
-
-
-def _descent(points: Sequence[tuple[float, float]], timestamp: float) -> float:
-    press_index = -1
-    press_value = 0.0
-    for index, (moment, extension) in enumerate(points):
-        if moment < timestamp - FRAME_TOLERANCE:
-            continue
-        if press_index < 0 or extension > press_value:
-            press_index, press_value = index, extension
-    if press_index < 0:
-        return 0.0
-    baseline = min(extension for _, extension in points[: press_index + 1])
-    return press_value - baseline
-
-
-def _splits_verdict(first: Finger, second: Finger, expected: frozenset[Finger]) -> bool:
-    return (first in expected) != (second in expected)
-
-
-def attribute(snapshots: Iterable[LandmarkSnapshot], keystroke: Keystroke) -> Attribution:
-    series = _series(
-        snapshots,
-        keystroke.timestamp - LOOKBACK_SECONDS,
-        keystroke.timestamp + LOOKAHEAD_SECONDS,
-    )
-    scores = {
-        finger: _descent(points, keystroke.timestamp)
-        for finger, points in series.items()
-        if len(points) >= MIN_SAMPLES
+    return {
+        finger: Position(tip.x, tip.y)
+        for hand in best.values()
+        for finger, tip in hand.fingertips().items()
     }
-    if not scores:
-        return Attribution(keystroke, None, False, 0.0)
-
-    ranked = sorted(scores.items(), key=lambda item: (-item[1], FINGERS.index(item[0])))
-    finger, best = ranked[0]
-    if best < MIN_DESCENT:
-        return Attribution(keystroke, None, False, 0.0)
-
-    runner_up = ranked[1][1] if len(ranked) > 1 else 0.0
-    margin = (best - runner_up) / best
-    if margin < MIN_MARGIN and _splits_verdict(finger, ranked[1][0], keystroke.expected):
-        return Attribution(keystroke, None, False, 0.0)
-
-    return Attribution(keystroke, finger, finger in keystroke.expected, margin)
 
 
-def target_finger(expected: frozenset[Finger], used: Finger | None) -> Finger:
-    if used is not None:
-        if used in expected:
-            return used
-        same_hand = [finger for finger in expected if finger.hand is used.hand]
-        if same_hand:
-            return min(same_hand, key=FINGERS.index)
-    return min(expected, key=FINGERS.index)
+class FingertipTrack:
+    def __init__(self) -> None:
+        self._snapshots: deque[LandmarkSnapshot] = deque()
+
+    def __len__(self) -> int:
+        return len(self._snapshots)
+
+    @property
+    def latest(self) -> float | None:
+        return self._snapshots[-1].timestamp if self._snapshots else None
+
+    def record(self, snapshot: LandmarkSnapshot) -> None:
+        self._snapshots.append(snapshot)
+        while self._snapshots[0].timestamp < snapshot.timestamp - BUFFER_SECONDS:
+            self._snapshots.popleft()
+
+    def clear(self) -> None:
+        self._snapshots.clear()
+
+    def at(self, timestamp: float) -> dict[Finger, Position]:
+        before = after = None
+        for snapshot in self._snapshots:
+            if snapshot.timestamp <= timestamp:
+                before = snapshot
+            else:
+                after = snapshot
+                break
+        if before is None or after is None:
+            return {}
+
+        gap = after.timestamp - before.timestamp
+        if gap > MAX_FRAME_GAP:
+            return {}
+
+        share = (timestamp - before.timestamp) / gap
+        starts, ends = _fingertips(before), _fingertips(after)
+        return {
+            finger: Position(
+                start.x + (ends[finger].x - start.x) * share,
+                start.y + (ends[finger].y - start.y) * share,
+            )
+            for finger, start in starts.items()
+            if finger in ends
+        }
+
+
+def nearest_finger(
+    keyboard: KeyboardMap, tips: dict[Finger, Position], keystroke: Keystroke
+) -> Finger | None:
+    key = key_position(keystroke.character)
+    if key is None or not tips:
+        return None
+
+    reach = {finger: keyboard.distance(key, tip.x, tip.y) for finger, tip in tips.items()}
+    ranked = sorted(reach, key=lambda finger: (reach[finger], FINGERS.index(finger)))
+    nearest = ranked[0]
+    if reach[nearest] > MAX_REACH:
+        return None
+
+    rivals = ranked[1:] if nearest == keystroke.expected else [keystroke.expected]
+    for rival in rivals:
+        if rival in reach and reach[rival] - reach[nearest] < MIN_LEAD:
+            return None
+    return nearest
 
 
 def summarise(attributions: Iterable[Attribution]) -> FingerReport:
@@ -169,7 +159,7 @@ def summarise(attributions: Iterable[Attribution]) -> FingerReport:
         if attribution.finger is None:
             unattributed += 1
             continue
-        finger = target_finger(attribution.keystroke.expected, attribution.finger)
+        finger = attribution.keystroke.expected
         presses[finger] += 1
         if attribution.correct:
             correct[finger] += 1
@@ -182,26 +172,19 @@ def summarise(attributions: Iterable[Attribution]) -> FingerReport:
     return FingerReport(sum(presses.values()), sum(correct.values()), unattributed, counts)
 
 
-def describe_key(character: str) -> str:
-    return "space" if character == " " else f"'{character}'"
-
-
 def feedback_message(attribution: Attribution) -> str:
-    key = describe_key(attribution.keystroke.character)
+    key = f"'{attribution.keystroke.character}'"
     if attribution.finger is None:
-        return f"{key}: no finger seen pressing"
+        return f"{key}: could not tell which finger"
     if attribution.correct:
         return f"{key}: {attribution.finger}"
-    expected = " or ".join(
-        str(finger) for finger in sorted(attribution.keystroke.expected, key=FINGERS.index)
-    )
-    return f"{key}: used {attribution.finger}, expected {expected}"
+    return f"{key}: used {attribution.finger}, expected {attribution.keystroke.expected}"
 
 
 class PressAttributor:
-    def __init__(self, lookahead: float = LOOKAHEAD_SECONDS) -> None:
-        self._lookahead = lookahead
-        self._snapshots: deque[LandmarkSnapshot] = deque(maxlen=SNAPSHOT_LIMIT)
+    def __init__(self) -> None:
+        self.keyboard: KeyboardMap | None = None
+        self._track = FingertipTrack()
         self._pending: deque[Keystroke] = deque(maxlen=PENDING_LIMIT)
         self._resolved: list[Attribution] = []
 
@@ -209,25 +192,24 @@ class PressAttributor:
     def pending(self) -> int:
         return len(self._pending)
 
-    @property
-    def buffered(self) -> int:
-        return len(self._snapshots)
-
     def record_keystroke(self, timestamp: float, character: str) -> bool:
-        expected = expected_fingers(character)
-        if not expected:
+        if self.keyboard is None or key_position(character) is None:
             return False
+        (expected,) = expected_fingers(character)
         self._pending.append(Keystroke(timestamp, character, expected))
         return True
 
     def record_snapshot(self, snapshot: LandmarkSnapshot) -> None:
-        self._snapshots.append(snapshot)
-        self._resolve(snapshot.timestamp - self._lookahead)
-        self._trim(snapshot.timestamp)
+        self._track.record(snapshot)
+        while self._pending and self._pending[0].timestamp < snapshot.timestamp:
+            self._resolve(self._pending.popleft())
 
     def flush(self) -> None:
+        latest = self._track.latest
         while self._pending:
-            self._resolved.append(attribute(self._snapshots, self._pending.popleft()))
+            keystroke = self._pending.popleft()
+            if latest is None or keystroke.timestamp - latest > MAX_FRAME_GAP:
+                self._resolved.append(Attribution(keystroke, None))
 
     def take(self) -> list[Attribution]:
         taken = self._resolved
@@ -235,16 +217,57 @@ class PressAttributor:
         return taken
 
     def reset(self) -> None:
-        self._snapshots.clear()
+        self._track.clear()
         self._pending.clear()
         self._resolved = []
 
-    def _resolve(self, horizon: float) -> None:
-        while self._pending and self._pending[0].timestamp <= horizon:
-            self._resolved.append(attribute(self._snapshots, self._pending.popleft()))
+    def _resolve(self, keystroke: Keystroke) -> None:
+        finger = None
+        if self.keyboard is not None:
+            finger = nearest_finger(self.keyboard, self._track.at(keystroke.timestamp), keystroke)
+        self._resolved.append(Attribution(keystroke, finger))
 
-    def _trim(self, latest: float) -> None:
-        oldest_needed = self._pending[0].timestamp if self._pending else latest
-        horizon = oldest_needed - LOOKBACK_SECONDS
-        while self._snapshots and self._snapshots[0].timestamp < horizon:
-            self._snapshots.popleft()
+
+def calibration_finger(character: str) -> Finger:
+    (expected,) = expected_fingers(character)
+    return Finger(expected.hand, Digit.INDEX)
+
+
+class KeyboardCalibrator:
+    def __init__(self, keys: str) -> None:
+        self.keys = keys
+        self.samples: list[KeySample] = []
+        self._track = FingertipTrack()
+        self._pending: deque[Keystroke] = deque()
+        self._position = 0
+
+    @property
+    def position(self) -> int:
+        return self._position
+
+    @property
+    def target(self) -> str | None:
+        return self.keys[self._position] if self._position < len(self.keys) else None
+
+    @property
+    def is_finished(self) -> bool:
+        return self.target is None and not self._pending
+
+    def record_keystroke(self, timestamp: float, character: str) -> bool:
+        target = self.target
+        if target is None or character.lower() != target:
+            return False
+        self._pending.append(Keystroke(timestamp, target, calibration_finger(target)))
+        self._position += 1
+        return True
+
+    def record_snapshot(self, snapshot: LandmarkSnapshot) -> None:
+        self._track.record(snapshot)
+        while self._pending and self._pending[0].timestamp < snapshot.timestamp:
+            keystroke = self._pending.popleft()
+            tip = self._track.at(keystroke.timestamp).get(keystroke.expected)
+            if tip is not None:
+                self.samples.append(KeySample(keystroke.character, tip.x, tip.y))
+
+    def keyboard(self) -> KeyboardMap | None:
+        return fit_keyboard(self.samples)

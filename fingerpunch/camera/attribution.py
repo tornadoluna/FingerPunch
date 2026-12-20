@@ -30,6 +30,7 @@ class Keystroke(NamedTuple):
     timestamp: float
     character: str
     expected: Finger
+    position: int | None = None
 
 
 class Attribution(NamedTuple):
@@ -51,11 +52,19 @@ class FingerCount(NamedTuple):
         return self.correct / self.presses * 100 if self.presses else 0.0
 
 
+class KeySlip(NamedTuple):
+    character: str
+    expected: Finger
+    used: Finger
+    count: int
+
+
 class FingerReport(NamedTuple):
     attributed: int
     correct: int
     unattributed: int
     fingers: tuple[FingerCount, ...]
+    slips: tuple[KeySlip, ...] = ()
 
     @property
     def accuracy(self) -> float:
@@ -153,6 +162,7 @@ def nearest_finger(
 def summarise(attributions: Iterable[Attribution]) -> FingerReport:
     presses: Counter[Finger] = Counter()
     correct: Counter[Finger] = Counter()
+    slips: Counter[tuple[str, Finger, Finger]] = Counter()
     unattributed = 0
 
     for attribution in attributions:
@@ -163,22 +173,34 @@ def summarise(attributions: Iterable[Attribution]) -> FingerReport:
         presses[finger] += 1
         if attribution.correct:
             correct[finger] += 1
+        else:
+            slips[attribution.keystroke.character.lower(), finger, attribution.finger] += 1
 
     counts = tuple(
         FingerCount(finger, presses[finger], correct[finger])
         for finger in FINGERS
         if presses[finger]
     )
-    return FingerReport(sum(presses.values()), sum(correct.values()), unattributed, counts)
+    return FingerReport(
+        sum(presses.values()),
+        sum(correct.values()),
+        unattributed,
+        counts,
+        tuple(KeySlip(*slip, count) for slip, count in slips.most_common()),
+    )
+
+
+def finger_advice(character: str, expected: Finger, used: Finger) -> str:
+    return f"{character.upper()}: use your {expected}, not your {used}"
 
 
 def feedback_message(attribution: Attribution) -> str:
-    key = f"'{attribution.keystroke.character}'"
+    character, expected = attribution.keystroke.character, attribution.keystroke.expected
     if attribution.finger is None:
-        return f"{key}: could not tell which finger"
+        return f"{character.upper()}: could not see which finger you used"
     if attribution.correct:
-        return f"{key}: {attribution.finger}"
-    return f"{key}: used {attribution.finger}, expected {attribution.keystroke.expected}"
+        return f"{character.upper()}: correct finger"
+    return finger_advice(character, expected, attribution.finger)
 
 
 class PressAttributor:
@@ -192,11 +214,13 @@ class PressAttributor:
     def pending(self) -> int:
         return len(self._pending)
 
-    def record_keystroke(self, timestamp: float, character: str) -> bool:
+    def record_keystroke(
+        self, timestamp: float, character: str, position: int | None = None
+    ) -> bool:
         if self.keyboard is None or key_position(character) is None:
             return False
         (expected,) = expected_fingers(character)
-        self._pending.append(Keystroke(timestamp, character, expected))
+        self._pending.append(Keystroke(timestamp, character, expected, position))
         return True
 
     def record_snapshot(self, snapshot: LandmarkSnapshot) -> None:

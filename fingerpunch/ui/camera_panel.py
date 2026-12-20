@@ -77,6 +77,7 @@ class CameraPanel(QGroupBox):
     positioning_checked = Signal(object)
     keyboard_changed = Signal(object)
     preview_changed = Signal(QPixmap)
+    tracking_changed = Signal(bool)
 
     def __init__(
         self,
@@ -426,6 +427,7 @@ class CameraPanel(QGroupBox):
         self._set_status(STARTING_MESSAGE, styles.TEXT_SECONDARY)
         self.preview.show()
         self._controller.start()
+        self.tracking_changed.emit(True)
 
     def _switch_off(self, message: str, color: str) -> None:
         self.toggle.blockSignals(True)
@@ -439,6 +441,7 @@ class CameraPanel(QGroupBox):
         self.preview.hide()
         self.clear_feedback()
         self._set_status(message, color)
+        self.tracking_changed.emit(False)
 
     def _on_frame(self, frame: Frame) -> None:
         if not self.toggle.isChecked():

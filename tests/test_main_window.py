@@ -10,9 +10,12 @@ import sqlite3
 from unittest.mock import patch
 
 import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QDialog, QLabel
 
-from fingerpunch.ui import main_window
+from fingerpunch.camera.attribution import Attribution, Keystroke
+from fingerpunch.ui import finger_guide, main_window
 from fingerpunch.ui.results_dialog import NEW_TEXT_RESULT
 from tests import hands
 from tests.conftest import SAMPLE
@@ -427,23 +430,23 @@ class TestPressAttribution:
         assert [item.finger for item in tracking_window.attributions] == [
             hands.LEFT_INDEX
         ]
-        assert tracking_window.camera_panel.feedback.text() == "'f': left index"
+        assert tracking_window.guide.feedback.text() == "F: correct finger"
 
     def test_a_correct_press_is_shown_in_the_success_colour(self, tracking_window):
         play_press(tracking_window, "f", hands.LEFT_INDEX)
 
-        assert main_window.styles.SUCCESS in tracking_window.camera_panel.feedback.styleSheet()
+        assert main_window.styles.SUCCESS in tracking_window.guide.feedback.styleSheet()
 
     def test_a_wrong_press_is_shown_in_the_warning_colour(self, tracking_window):
         play_press(tracking_window, "y", hands.LEFT_INDEX)
 
-        assert main_window.styles.WARNING in tracking_window.camera_panel.feedback.styleSheet()
+        assert main_window.styles.WARNING in tracking_window.guide.feedback.styleSheet()
         assert tracking_window.attributions[0].correct is False
 
     def test_an_unseen_press_is_shown_in_the_muted_colour(self, tracking_window):
         play_press(tracking_window, "t", None)
 
-        assert main_window.styles.TEXT_MUTED in tracking_window.camera_panel.feedback.styleSheet()
+        assert main_window.styles.TEXT_MUTED in tracking_window.guide.feedback.styleSheet()
         assert tracking_window.attributions[0].finger is None
 
     def test_resetting_clears_the_tally_and_the_feedback(self, tracking_window):
@@ -453,7 +456,8 @@ class TestPressAttribution:
 
         assert tracking_window.attributions == []
         assert tracking_window.attributor.pending == 0
-        assert tracking_window.camera_panel.feedback.text() == ""
+        assert tracking_window.guide.feedback.text() == ""
+        assert tracking_window.guide.tally.text() == ""
 
     def test_the_report_counts_the_presses_of_the_session(self, tracking_window):
         play_press(tracking_window, "f", hands.LEFT_INDEX)
@@ -514,3 +518,178 @@ class TestPressAttribution:
 
         assert report.attributed == 1
         assert report.correct == 1
+
+
+def state_at(window, position):
+    cursor = window.text_label.textCursor()
+    cursor.setPosition(position + 1)
+    text_format = cursor.charFormat()
+    return text_format.foreground().color().name(), text_format.fontUnderline()
+
+
+WRONG_FINGER = (main_window.styles.WARNING, True)
+RIGHT_FINGER = (main_window.styles.SUCCESS, False)
+WRONG_LETTER = (main_window.styles.DANGER, False)
+
+
+def type_with(window, character, finger):
+    at = 10.0 + len(window.attributions) * 100.0
+    with patch("fingerpunch.ui.widgets.time.monotonic", return_value=at):
+        QTest.keyClicks(window.input_edit, character)
+    for item in hands.pressing(finger, character, at):
+        window.receive_landmarks(item)
+
+
+class TestFingerGuide:
+    def test_it_opens_on_the_first_letter(self, window):
+        assert window.guide.view.target == SAMPLE[0]
+        assert window.guide.finger.text() == "Left index finger"
+
+    def test_it_follows_the_typing_without_a_camera(self, window):
+        type_text(window, SAMPLE[:1])
+        assert window.guide.view.target == SAMPLE[1]
+
+        type_text(window, SAMPLE[:3])
+        assert window.guide.view.target == " "
+
+        type_text(window, SAMPLE[:2])
+        assert window.guide.view.target == SAMPLE[2]
+
+    def test_finishing_leaves_nothing_to_press(self, window):
+        window.show_results_dialog = lambda: None
+
+        type_text(window, SAMPLE)
+
+        assert window.guide.view.target is None
+        assert window.guide.title.text() == finger_guide.NO_KEY_TITLE
+
+    def test_wrong_letters_at_the_end_are_pointed_out(self, window):
+        type_text(window, "x" * len(SAMPLE))
+
+        assert window.guide.title.text() == finger_guide.FIX_TITLE
+
+    def test_new_text_restarts_it(self, window, monkeypatch):
+        type_text(window, SAMPLE[:3])
+        monkeypatch.setattr(main_window, "generate_mixed_text", lambda length: "Jury")
+
+        window.load_new_sample_text()
+
+        assert window.guide.view.target == "J"
+
+    def test_replacing_the_sample_is_enough_to_restart_it(self, window):
+        window.sample_text = "Jury"
+
+        assert window.guide.view.target == "J"
+
+    def test_the_hint_follows_the_tracking_state(self, window, monkeypatch):
+        panel = window.camera_panel
+        assert window.guide.feedback.text() == main_window.TRACKING_HINT
+
+        monkeypatch.setattr(type(panel), "is_tracking", property(lambda panel: True))
+        panel.tracking_changed.emit(True)
+        assert window.guide.feedback.text() == main_window.CALIBRATE_HINT
+
+        panel.keyboard_changed.emit(hands.KEYBOARD)
+        assert window.guide.feedback.text() == ""
+
+        monkeypatch.setattr(type(panel), "is_tracking", property(lambda panel: False))
+        panel.tracking_changed.emit(False)
+        assert window.guide.feedback.text() == main_window.TRACKING_HINT
+
+
+class TestWrongFingersInTheText:
+    def test_a_letter_typed_with_the_wrong_finger_is_marked(self, tracking_window):
+        type_with(tracking_window, "t", hands.LEFT_INDEX)
+        type_with(tracking_window, "h", hands.LEFT_INDEX)
+
+        assert state_at(tracking_window, 0) == RIGHT_FINGER
+        assert state_at(tracking_window, 1) == WRONG_FINGER
+
+    def test_the_mark_stays_while_typing_goes_on(self, tracking_window):
+        type_with(tracking_window, "t", hands.LEFT_MIDDLE)
+
+        type_with(tracking_window, "h", hands.RIGHT_INDEX)
+
+        assert state_at(tracking_window, 0) == WRONG_FINGER
+
+    def test_retyping_it_with_the_right_finger_clears_the_mark(self, tracking_window):
+        type_with(tracking_window, "t", hands.LEFT_MIDDLE)
+
+        QTest.keyClick(tracking_window.input_edit, Qt.Key_Backspace)
+        assert state_at(tracking_window, 0) == (main_window.styles.TEXT_PRIMARY, False)
+        type_with(tracking_window, "t", hands.LEFT_INDEX)
+
+        assert state_at(tracking_window, 0) == RIGHT_FINGER
+
+    def test_a_retyped_letter_is_not_blamed_before_it_is_judged(self, tracking_window):
+        type_with(tracking_window, "t", hands.LEFT_MIDDLE)
+        QTest.keyClick(tracking_window.input_edit, Qt.Key_Backspace)
+
+        QTest.keyClicks(tracking_window.input_edit, "t")
+
+        assert state_at(tracking_window, 0) == RIGHT_FINGER
+
+    def test_the_latest_of_two_late_results_wins(self, tracking_window):
+        type_text(tracking_window, "t")
+        keystroke = Keystroke(1.0, "t", hands.LEFT_INDEX, 0)
+
+        tracking_window._mark_finger(Attribution(keystroke, hands.LEFT_MIDDLE))
+        assert state_at(tracking_window, 0) == WRONG_FINGER
+        tracking_window._mark_finger(Attribution(keystroke, hands.LEFT_INDEX))
+
+        assert state_at(tracking_window, 0) == RIGHT_FINGER
+
+    def test_a_wrong_letter_stays_red_whatever_the_finger(self, tracking_window):
+        type_with(tracking_window, "y", hands.LEFT_INDEX)
+
+        assert tracking_window.attributions[0].finger == hands.LEFT_INDEX
+        assert state_at(tracking_window, 0) == WRONG_LETTER
+
+    def test_a_late_result_for_a_deleted_letter_marks_nothing(self, tracking_window):
+        QTest.keyClicks(tracking_window.input_edit, "t")
+        (pending,) = tracking_window.attributor._pending
+        QTest.keyClick(tracking_window.input_edit, Qt.Key_Backspace)
+
+        for item in hands.pressing(hands.LEFT_MIDDLE, "t", pending.timestamp):
+            tracking_window.receive_landmarks(item)
+
+        assert len(tracking_window.attributions) == 1
+        assert state_at(tracking_window, 0) == (main_window.styles.TEXT_PRIMARY, False)
+
+    def test_a_late_result_does_not_mark_the_letter_that_replaced_it(self, tracking_window):
+        tracking_window._highlighted = "t"
+        keystroke = Keystroke(1.0, "h", hands.RIGHT_INDEX, 0)
+
+        tracking_window._mark_finger(Attribution(keystroke, hands.LEFT_INDEX))
+
+        assert tracking_window._wrong_fingers == set()
+
+    def test_a_press_past_the_end_of_the_sample_is_ignored(self, tracking_window):
+        type_text(tracking_window, "x" * len(SAMPLE) + "f")
+        keystroke = Keystroke(1.0, "f", hands.LEFT_INDEX, len(SAMPLE))
+
+        tracking_window._mark_finger(Attribution(keystroke, hands.RIGHT_INDEX))
+
+        assert tracking_window._wrong_fingers == set()
+
+    def test_new_text_starts_unmarked(self, tracking_window):
+        type_with(tracking_window, "t", hands.LEFT_MIDDLE)
+
+        tracking_window.load_new_sample_text()
+        type_text(tracking_window, "t")
+
+        assert state_at(tracking_window, 0) == RIGHT_FINGER
+
+
+class TestReadingAhead:
+    def test_the_next_line_stays_in_view_while_typing(self, qapp, window):
+        window.sample_text = "the quick brown fox jumps over the lazy dog " * 20
+        window.show()
+        qapp.processEvents()
+
+        for end in range(100, 600, 25):
+            type_text(window, window.sample_text[:end])
+            line = window.text_label.cursorRect()
+
+            assert line.top() >= 0
+            assert line.bottom() + line.height() <= window.text_label.viewport().height()

@@ -753,6 +753,19 @@ class TestTrackingState:
         assert panel.is_tracking is True
 
 
+class TestTrackingChanged:
+    def test_starting_stopping_and_failing_are_announced(self, panel):
+        seen = []
+        panel.tracking_changed.connect(lambda on: seen.append((on, panel.is_tracking)))
+
+        panel.toggle.setChecked(True)
+        panel.toggle.setChecked(False)
+        panel.toggle.setChecked(True)
+        panel._fake.failed.emit("gone")
+
+        assert seen == [(True, True), (False, False)] * 2
+
+
 class TestFeedbackLine:
     def test_it_starts_empty(self, panel):
         assert panel.feedback.text() == ""

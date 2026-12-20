@@ -3,7 +3,7 @@
 import pytest
 from PySide6.QtWidgets import QDialog, QLabel
 
-from fingerpunch.camera.attribution import FingerCount, FingerReport
+from fingerpunch.camera.attribution import FingerCount, FingerReport, KeySlip
 from fingerpunch.finger_map import Digit, Finger, Hand
 from fingerpunch.ui.results_dialog import NEW_TEXT_RESULT, ResultsDialog
 
@@ -258,6 +258,27 @@ class TestFingerSection:
         widget = finger_dialog(make_stats(), make_report(10, 10, fingers=fingers))
 
         assert widget._practice_message() == ""
+
+    def test_the_slips_say_which_finger_to_use_instead(self, finger_dialog):
+        left, right = Finger(Hand.LEFT, Digit.INDEX), Finger(Hand.RIGHT, Digit.INDEX)
+        slips = (KeySlip("y", right, left, 3), KeySlip("t", left, right, 1))
+        report = make_report(fingers=())._replace(slips=slips)
+
+        widget = finger_dialog(make_stats(), report)
+
+        assert widget._practice_message() == (
+            "Y: use your right index, not your left index (3 times)\n"
+            "T: use your left index, not your right index"
+        )
+
+    def test_only_the_most_frequent_slips_are_listed(self, finger_dialog):
+        left, right = Finger(Hand.LEFT, Digit.INDEX), Finger(Hand.RIGHT, Digit.INDEX)
+        slips = tuple(KeySlip(key, right, left, 1) for key in "yuhjnm")
+
+        widget = finger_dialog(make_stats(), make_report()._replace(slips=slips))
+
+        assert [line[0] for line in widget._slip_lines()] == list("YUHJ")
+        assert widget.height() > finger_dialog(make_stats(), make_report()).height()
 
     def test_a_dialog_with_finger_results_is_taller(self, dialog, finger_dialog):
         bare = dialog(make_stats())

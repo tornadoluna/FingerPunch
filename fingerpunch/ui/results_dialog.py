@@ -13,13 +13,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from fingerpunch.camera.attribution import FingerReport
+from fingerpunch.camera.attribution import FingerReport, finger_advice
 from fingerpunch.stats import StatsDict
 from fingerpunch.ui import styles
 
 NEW_TEXT_RESULT = 2
 MIN_SAMPLES_FOR_CHART = 2
 FINGER_EXTRA_HEIGHT = 70
+SLIP_HEIGHT = 20
+MAX_SLIPS = 4
 
 
 class ResultsDialog(QDialog):
@@ -35,7 +37,9 @@ class ResultsDialog(QDialog):
         self.setWindowTitle("Typing Session Complete!")
         self.setModal(True)
         height = 640 if self._has_chart() else 420
-        self.resize(560, height + (FINGER_EXTRA_HEIGHT if self._has_fingers() else 0))
+        if self._has_fingers():
+            height += FINGER_EXTRA_HEIGHT + SLIP_HEIGHT * len(self._slip_lines())
+        self.resize(560, height)
         self.setStyleSheet(styles.WINDOW_STYLE)
         self._init_ui()
 
@@ -178,12 +182,19 @@ class ResultsDialog(QDialog):
         if not self._has_fingers():
             return ""
 
+        lines = []
         weakest = self.finger_report.weakest()
-        if not weakest:
-            return ""
+        if weakest:
+            listed = ", ".join(f"{count.finger} ({count.accuracy:.0f}%)" for count in weakest)
+            lines.append(f"Fingers to work on: {listed}")
+        return "\n".join(lines + self._slip_lines())
 
-        listed = ", ".join(f"{count.finger} ({count.accuracy:.0f}%)" for count in weakest)
-        return f"Fingers to work on: {listed}"
+    def _slip_lines(self) -> list[str]:
+        return [
+            finger_advice(slip.character, slip.expected, slip.used)
+            + (f" ({slip.count} times)" if slip.count > 1 else "")
+            for slip in self.finger_report.slips[:MAX_SLIPS]
+        ]
 
     def _stat_row(self, label: str, value: str, size: int, value_color: str) -> QHBoxLayout:
         row = QHBoxLayout()

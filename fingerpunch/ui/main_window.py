@@ -29,7 +29,6 @@ from fingerpunch.camera.attribution import (
     Attribution,
     FingerReport,
     PressAttributor,
-    feedback_message,
     summarise,
 )
 from fingerpunch.camera.keyboard import KeyboardMap
@@ -39,7 +38,8 @@ from fingerpunch.stats import StatsWorker
 from fingerpunch.text_diff import dirty_range
 from fingerpunch.text_generator import generate_mixed_text
 from fingerpunch.ui import styles
-from fingerpunch.ui.camera_panel import CameraPanel
+from fingerpunch.ui.camera_panel import CALIBRATE_HINT, CameraPanel
+from fingerpunch.ui.finger_guide import FingerGuide
 from fingerpunch.ui.history_dialog import HistoryDialog
 from fingerpunch.ui.results_dialog import NEW_TEXT_RESULT, ResultsDialog
 from fingerpunch.ui.widgets import TypingInput, show_message
@@ -47,9 +47,13 @@ from fingerpunch.ui.widgets import TypingInput, show_message
 logger = logging.getLogger(__name__)
 
 
-def _character_format(color: str | None) -> QTextCharFormat:
+TRACKING_HINT = "Start finger tracking below to have your fingers checked."
+
+
+def _character_format(color: str | None, underlined: bool = False) -> QTextCharFormat:
     text_format = QTextCharFormat()
     text_format.setForeground(QColor(color) if color else QColor(styles.TEXT_PRIMARY))
+    text_format.setFontUnderline(underlined)
     return text_format
 
 
@@ -57,13 +61,8 @@ _CHARACTER_FORMATS = {
     "untyped": _character_format(None),
     "correct": _character_format(styles.SUCCESS),
     "incorrect": _character_format(styles.DANGER),
+    "wrong_finger": _character_format(styles.WARNING, underlined=True),
 }
-
-
-def _feedback_color(attribution: Attribution) -> str:
-    if attribution.finger is None:
-        return styles.TEXT_MUTED
-    return styles.SUCCESS if attribution.correct else styles.WARNING
 
 
 class TypingPracticeApp(QWidget):
@@ -75,6 +74,7 @@ class TypingPracticeApp(QWidget):
         self.text_length: int = 50
         self._sample_text: str = generate_mixed_text(length=50)
         self._highlighted: str = ""
+        self._wrong_fingers: set[int] = set()
         self.start_time: float | None = None
         self.timer = QTimer()
         self.timer.timeout.connect(self.update_time)
@@ -109,10 +109,13 @@ class TypingPracticeApp(QWidget):
         self.camera_panel = CameraPanel(settings=self.data_manager)
         self.camera_panel.landmarks_ready.connect(self.receive_landmarks)
         self.camera_panel.keyboard_changed.connect(self.receive_keyboard)
+        self.camera_panel.tracking_changed.connect(self._refresh_hint)
         main_layout.addWidget(self.camera_panel)
         main_layout.addStretch()
         self.setLayout(main_layout)
         self.resize(900, 760)
+        self._refresh_hint()
+        self._update_guide()
 
     @property
     def sample_text(self) -> str:
@@ -122,7 +125,9 @@ class TypingPracticeApp(QWidget):
     def sample_text(self, text: str) -> None:
         self._sample_text = text
         self._highlighted = ""
+        self._wrong_fingers.clear()
         self.text_label.setPlainText(text)
+        self._update_guide()
 
     def _build_sample_group(self) -> QGroupBox:
         group = QGroupBox("SAMPLE TEXT")
@@ -137,10 +142,13 @@ class TypingPracticeApp(QWidget):
         self.text_label.setFont(styles.ui_font(16))
         self.text_label.setStyleSheet(styles.text_surface_style())
         self.text_label.setReadOnly(True)
-        self.text_label.setMinimumHeight(190)
+        self.text_label.setMinimumHeight(124)
         self.text_label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         layout.addWidget(self.text_label)
         layout.addWidget(self.progress_bar)
+        layout.addSpacing(6)
+        self.guide = FingerGuide()
+        layout.addWidget(self.guide)
 
         group.setLayout(layout)
         return group
@@ -156,14 +164,13 @@ class TypingPracticeApp(QWidget):
         self.input_edit = TypingInput()
         self.input_edit.setFont(styles.ui_font(16))
         self.input_edit.setStyleSheet(styles.text_surface_style())
-        self.input_edit.setMinimumHeight(140)
+        self.input_edit.setMinimumHeight(76)
         self.input_edit.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.input_edit.textChanged.connect(self.check_progress)
         self.input_edit.key_pressed.connect(self.receive_keystroke)
         layout.addWidget(self.input_edit)
 
         group.setLayout(layout)
-        group.setMinimumHeight(200)
         return group
 
     def _build_control_group(self) -> QGroupBox:
@@ -243,10 +250,12 @@ class TypingPracticeApp(QWidget):
     def receive_keystroke(self, character: str, timestamp: float) -> None:
         if self.is_done or not self.camera_panel.is_tracking:
             return
-        self.attributor.record_keystroke(timestamp, character)
+        position = self.input_edit.textCursor().selectionStart()
+        self.attributor.record_keystroke(timestamp, character, position)
 
     def receive_keyboard(self, keyboard: KeyboardMap | None) -> None:
         self.attributor.keyboard = keyboard
+        self._refresh_hint()
         if keyboard is not None:
             self.input_edit.setFocus()
 
@@ -257,9 +266,36 @@ class TypingPracticeApp(QWidget):
     def _collect_attributions(self) -> None:
         for attribution in self.attributor.take():
             self.attributions.append(attribution)
-            self.camera_panel.set_feedback(
-                feedback_message(attribution), _feedback_color(attribution)
-            )
+            self.camera_panel.clear_feedback()
+            self.guide.show_press(attribution)
+            self._mark_finger(attribution)
+
+    def _mark_finger(self, attribution: Attribution) -> None:
+        position, typed_text = attribution.keystroke.position, self._highlighted
+        if position is None or position >= min(len(typed_text), len(self.sample_text)):
+            return
+        if typed_text[position] != attribution.keystroke.character:
+            return
+        if attribution.finger is None or attribution.correct:
+            self._wrong_fingers.discard(position)
+        else:
+            self._wrong_fingers.add(position)
+        self._paint_range(position, position + 1, typed_text)
+
+    def _refresh_hint(self) -> None:
+        if not self.camera_panel.is_tracking:
+            self.guide.set_hint(TRACKING_HINT)
+        elif self.attributor.keyboard is None:
+            self.guide.set_hint(CALIBRATE_HINT)
+        else:
+            self.guide.set_hint("")
+
+    def _update_guide(self) -> None:
+        typed_text = self.input_edit.toPlainText()
+        if len(typed_text) < len(self.sample_text):
+            self.guide.show_next(self.sample_text[len(typed_text)])
+        else:
+            self.guide.show_end(finished=typed_text == self.sample_text)
 
     def finger_report(self) -> FingerReport:
         self.attributor.flush()
@@ -273,6 +309,7 @@ class TypingPracticeApp(QWidget):
         self.attributor.reset()
         self.attributions.clear()
         self.camera_panel.clear_feedback()
+        self.guide.reset()
         self.stats_worker.reset_stats()
         self.timer.stop()
         self.input_edit.clear()
@@ -299,12 +336,13 @@ class TypingPracticeApp(QWidget):
 
         self._repaint_sample(typed_text)
         self._highlighted = typed_text
+        self._update_guide()
         correct_count = self.stats_worker.correct_chars
 
         cursor = self.text_label.textCursor()
         cursor.setPosition(min(len(typed_text), len(self.sample_text)))
         self.text_label.setTextCursor(cursor)
-        self.text_label.ensureCursorVisible()
+        self._centre_current_line()
 
         progress = min(correct_count / len(self.sample_text) * 100, 100) if self.sample_text else 0
         self.progress_bar.setValue(int(progress))
@@ -319,29 +357,35 @@ class TypingPracticeApp(QWidget):
             self.stats_worker.record_sample()
             self.show_results_dialog()
 
+    def _centre_current_line(self) -> None:
+        scroll = self.text_label.verticalScrollBar()
+        line = self.text_label.cursorRect().center().y()
+        scroll.setValue(scroll.value() + line - self.text_label.viewport().height() // 2)
+
     def _character_state(self, index: int, typed_text: str) -> str:
         if index >= len(typed_text):
             return "untyped"
-        return "correct" if typed_text[index] == self.sample_text[index] else "incorrect"
+        if typed_text[index] != self.sample_text[index]:
+            return "incorrect"
+        return "wrong_finger" if index in self._wrong_fingers else "correct"
 
     def _repaint_sample(self, typed_text: str) -> None:
-        sample = self.sample_text
-        previous = self._highlighted
+        start, end = dirty_range(self._highlighted, typed_text, len(self.sample_text))
+        self._wrong_fingers = {index for index in self._wrong_fingers if index < start}
+        self._paint_range(start, end, typed_text)
 
-        start, end = dirty_range(previous, typed_text, len(sample))
-
-        if start < end:
-            cursor = QTextCursor(self.text_label.document())
-            run_start = start
-            while run_start < end:
-                state = self._character_state(run_start, typed_text)
-                run_end = run_start + 1
-                while run_end < end and self._character_state(run_end, typed_text) == state:
-                    run_end += 1
-                cursor.setPosition(run_start)
-                cursor.setPosition(run_end, QTextCursor.KeepAnchor)
-                cursor.setCharFormat(_CHARACTER_FORMATS[state])
-                run_start = run_end
+    def _paint_range(self, start: int, end: int, typed_text: str) -> None:
+        cursor = QTextCursor(self.text_label.document())
+        run_start = start
+        while run_start < end:
+            state = self._character_state(run_start, typed_text)
+            run_end = run_start + 1
+            while run_end < end and self._character_state(run_end, typed_text) == state:
+                run_end += 1
+            cursor.setPosition(run_start)
+            cursor.setPosition(run_end, QTextCursor.KeepAnchor)
+            cursor.setCharFormat(_CHARACTER_FORMATS[state])
+            run_start = run_end
 
     def update_stats(self, wpm: str, accuracy: str) -> None:
         if self.start_time is None:

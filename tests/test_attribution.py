@@ -10,6 +10,7 @@ from fingerpunch.camera.attribution import (
     FingerReport,
     FingertipTrack,
     KeyboardCalibrator,
+    KeySlip,
     Keystroke,
     PressAttributor,
     calibration_finger,
@@ -367,15 +368,43 @@ class TestFingerCounts:
 
 
 class TestMessages:
-    def test_a_correct_press_names_the_finger(self):
-        assert feedback_message(Attribution(keystroke("f"), LEFT_INDEX)) == "'f': left index"
+    def test_a_correct_press_is_confirmed(self):
+        assert feedback_message(Attribution(keystroke("f"), LEFT_INDEX)) == "F: correct finger"
 
-    def test_a_wrong_press_names_both_fingers(self):
+    def test_a_wrong_press_says_which_finger_to_use(self):
         message = feedback_message(Attribution(keystroke("y"), LEFT_INDEX))
 
-        assert message == "'y': used left index, expected right index"
+        assert message == "Y: use your right index, not your left index"
 
     def test_an_unclear_press_says_so(self):
         message = feedback_message(Attribution(keystroke("f"), None))
 
-        assert message == "'f': could not tell which finger"
+        assert message == "F: could not see which finger you used"
+
+
+class TestSlips:
+    def test_repeated_slips_are_counted_most_frequent_first(self):
+        report = summarise(
+            [
+                Attribution(keystroke("t"), LEFT_MIDDLE),
+                Attribution(keystroke("y"), LEFT_INDEX),
+                Attribution(keystroke("Y"), LEFT_INDEX),
+                Attribution(keystroke("f"), LEFT_INDEX),
+                Attribution(keystroke("f"), None),
+            ]
+        )
+
+        assert report.slips == (
+            KeySlip("y", RIGHT_INDEX, LEFT_INDEX, 2),
+            KeySlip("t", LEFT_INDEX, LEFT_MIDDLE, 1),
+        )
+
+    def test_different_wrong_fingers_on_one_key_are_kept_apart(self):
+        report = summarise(
+            [
+                Attribution(keystroke("t"), LEFT_MIDDLE),
+                Attribution(keystroke("t"), RIGHT_INDEX),
+            ]
+        )
+
+        assert {slip.used for slip in report.slips} == {LEFT_MIDDLE, RIGHT_INDEX}

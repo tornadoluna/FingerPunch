@@ -65,3 +65,11 @@ FINGERS: tuple[Finger, ...] = tuple(_ASSIGNED_KEYS)
 
 def expected_fingers(key: str) -> frozenset[Finger]:
     return _KEY_INDEX.get(key.lower(), frozenset())
+
+
+def shift_finger(key: str) -> Finger | None:
+    if not key.isupper():
+        return None
+    (finger,) = expected_fingers(key)
+    other = Hand.RIGHT if finger.hand is Hand.LEFT else Hand.LEFT
+    return Finger(other, Digit.PINKY)

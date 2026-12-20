@@ -9,6 +9,7 @@ from fingerpunch.finger_map import (
     Finger,
     Hand,
     expected_fingers,
+    shift_finger,
 )
 
 
@@ -121,3 +122,18 @@ class TestFingerIdentity:
         counts[Finger(Hand.LEFT, Digit.PINKY)] += 1
 
         assert counts[Finger(Hand.LEFT, Digit.PINKY)] == 1
+
+
+class TestShift:
+    @pytest.mark.parametrize("letter", string.ascii_uppercase)
+    def test_the_other_hands_pinky_holds_shift(self, letter):
+        (finger,) = expected_fingers(letter)
+
+        holder = shift_finger(letter)
+
+        assert holder.digit is Digit.PINKY
+        assert holder.hand is not finger.hand
+
+    @pytest.mark.parametrize("key", ["a", " ", ".", "1"])
+    def test_plain_keys_need_no_shift(self, key):
+        assert shift_finger(key) is None

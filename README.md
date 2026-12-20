@@ -39,7 +39,7 @@ As someone who developed the inefficient habit of "fingerpunching" - typing with
 - Reset Functionality: "Try Again" and "New Text" options
 - Text Customization: Adjustable word count (10-500 words)
 - Professional UI: Modern, responsive design with dynamic resizing
-- Automated Testing: 853 pytest tests with 99% coverage, enforced in CI (see Testing & Quality below)
+- Automated Testing: 956 pytest tests with 99% coverage, enforced in CI (see Testing & Quality below)
 - Data Persistence: SQLite database for session history and progress tracking
 - History Viewer: View past sessions with detailed statistics and trends
 - Performance Charts: Visual graphs showing WPM and accuracy progress over time
@@ -51,6 +51,8 @@ As someone who developed the inefficient habit of "fingerpunching" - typing with
 - Error Handling: Storage failures are reported in the interface rather than crashing, and a failed save still shows your results
 - Logging: Rotating log file beside the database, with unhandled exceptions recorded
 - Incremental Rendering: Only the characters that changed are repainted, so keystroke cost stays flat as sample length grows
+- Finger Guide: A keyboard and hands under the sample text light up the next key and the finger for it, with or without a camera
+- Wrong Finger Feedback: With tracking on, a wrong finger is called out beside the guide, marked in the sample text and listed key by key in the results
 - Press Attribution: After a 12-key calibration, each letter key is matched to the finger nearest to it in the camera picture and compared against the finger that should have pressed it, live during the session and summarised at the end
 
 ### In Development
@@ -214,14 +216,26 @@ driver's own format if they come back damaged. That fallback is limited to
 640x480, because raw video at 720p can drop to 7 frames per second, which is too
 slow to follow typing.
 
+### Finger Guide
+The keyboard and hands under the sample text show the next key and the finger
+that should press it, and name it in words, for example **Left index finger**.
+Each finger has its own colour, shared by its keys. Capitals also light up the
+Shift key on the other hand. The guide needs no camera.
+
 ### Finger Feedback While You Type
 1. Press **Start Finger Tracking**. The camera comes on and calibration opens by
    itself.
 2. Press the 12 keys it shows, using the index finger it names for each one. It
    shows the camera picture and says when a hand is out of view.
-3. Start typing. The line under the preview names the key and the finger, in
-   green when it was the right one and amber when it was not, for example
-   `'y': used left index, expected right index`.
+3. Start typing. When a press used the wrong finger:
+   - the finger guide says what to do instead, for example
+     `Y: use your right index, not your left index`, and outlines the key and the
+     finger you used in amber. The message stays for three seconds, so the next
+     press does not wipe it;
+   - the letter turns amber and underlined in the sample text, until you delete it
+     and type it again.
+
+A letter that is wrong altogether stays red, whichever finger typed it.
 
 Calibration teaches the app where the keys sit in the camera picture. Two or
 three slips are set aside, and a run that does not line up is refused rather
@@ -240,9 +254,9 @@ thumbs rest on it whether or not they pressed it. The method has been checked
 against recordings of one person typing at one desk, so treat the feedback as a
 guide.
 
-The end-of-session dialog adds a **Correct Finger** percentage and names the
+The end-of-session dialog adds a **Correct Finger** percentage, names the
 fingers worth practising, ranked by the share of their keys that another finger
-pressed. Nothing from the camera is written to disk: the database records typing
+pressed, and lists the keys you most often pressed with the wrong finger. Nothing from the camera is written to disk: the database records typing
 results only, never frames or landmarks.
 
 ### Practice Drills (Future)
@@ -276,6 +290,7 @@ FingerPunch/
 │       ├── results_dialog.py     # End-of-session results
 │       ├── history_dialog.py     # History, analytics, progress
 │       ├── camera_panel.py       # Camera toggle, preview and status
+│       ├── finger_guide.py       # Next key, its finger and press feedback
 │       ├── calibration_dialog.py # Prompted key presses for calibration
 │       ├── widgets.py            # Typing input and shared dialogs
 │       └── styles.py             # Shared dark-theme design system
@@ -297,6 +312,7 @@ FingerPunch/
 │   ├── test_positioning.py       # Positioning assessment
 │   ├── test_keyboard.py          # Key positions and calibration fitting
 │   ├── test_attribution.py       # Press attribution and per-finger tallies
+│   ├── test_finger_guide.py     # Guide drawing, prompts and press feedback
 │   ├── test_calibration_dialog.py # Calibration prompts and outcomes
 │   ├── hands.py                  # Synthetic hands shared by the camera tests
 │   ├── test_stats_incremental.py # Incremental counting vs brute force
@@ -334,6 +350,7 @@ FingerPunch/
 - fingerpunch/paths.py: 100%
 - fingerpunch/text_diff.py: 100%
 - fingerpunch/ui/calibration_dialog.py: 100%
+- fingerpunch/ui/finger_guide.py: 100%
 - fingerpunch/ui/main_window.py: 100%
 - fingerpunch/ui/results_dialog.py: 100%
 - fingerpunch/ui/widgets.py: 100%
@@ -347,7 +364,7 @@ FingerPunch/
 - fingerpunch/ui/styles.py: 96%
 - fingerpunch/text_generator.py: 95%
 - fingerpunch/camera/model.py: 88%
-- Overall: 99% across 853 automated tests
+- Overall: 99% across 956 automated tests
 
 CI fails if overall coverage drops below 90%. Qt tests run against a real
 widget on the offscreen platform rather than against mocks, so they exercise

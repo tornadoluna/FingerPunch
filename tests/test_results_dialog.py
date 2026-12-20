@@ -231,7 +231,7 @@ class TestFingerSection:
         widget = finger_dialog(make_stats(), make_report(10, 7))
 
         texts = [label.text() for label in widget.findChildren(QLabel)]
-        assert "Correct Finger:" in texts
+        assert "Correct Finger" in texts
         assert "70.0% (7/10)" in texts
 
     def test_presses_the_camera_missed_are_only_shown_when_there_are_any(

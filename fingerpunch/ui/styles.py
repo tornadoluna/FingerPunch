@@ -11,6 +11,7 @@ from PySide6.QtGui import QFont
 BG_WINDOW = "#18181b"
 BG_SURFACE = "#212124"
 BG_SURFACE_HOVER = "#2a2a2e"
+BG_RAISED = "#29292d"
 BORDER = "#333338"
 BORDER_STRONG = "#52525b"
 TEXT_PRIMARY = "#f4f4f5"
@@ -27,17 +28,19 @@ ACCENT_MUTED = "#312e81"
 SUCCESS = "#22c55e"
 DANGER = "#ef4444"
 DANGER_HOVER = "#dc2626"
+DANGER_MUTED = "#4a1d20"
 WARNING = "#f59e0b"
 
 WINDOW_STYLE = f"background-color: {BG_WINDOW}; color: {TEXT_PRIMARY};"
 
-_FONT_FAMILIES = ["Segoe UI", "Inter", "SF Pro Text", "Helvetica Neue", "Arial", "sans-serif"]
+FONT_FAMILIES = ["Segoe UI", "Inter", "SF Pro Text", "Helvetica Neue", "Arial", "sans-serif"]
+FONT_STACK = ", ".join(f'"{name}"' for name in FONT_FAMILIES)
 
 
 def ui_font(size: int, weight: QFont.Weight = QFont.Weight.Normal) -> QFont:
     """A QFont using a cross-platform fallback chain instead of a hardcoded family."""
     font = QFont()
-    font.setFamilies(_FONT_FAMILIES)
+    font.setFamilies(FONT_FAMILIES)
     font.setPointSize(size)
     font.setWeight(weight)
     return font
@@ -56,52 +59,43 @@ def label_style(
     return "QLabel { " + " ".join(rules) + " }"
 
 
-def checkbox_style(color: str = TEXT_SECONDARY) -> str:
-    return f"""
-        QCheckBox {{
-            color: {color};
-            background: transparent;
-            spacing: 8px;
-        }}
-        QCheckBox::indicator {{
-            width: 15px;
-            height: 15px;
-            border: 1px solid {BORDER_STRONG};
-            border-radius: 4px;
-            background-color: {BG_WINDOW};
-        }}
-        QCheckBox::indicator:hover {{ border-color: {ACCENT}; }}
-        QCheckBox::indicator:checked {{
-            background-color: {ACCENT};
-            border-color: {ACCENT};
-        }}
-    """
+CARD_STYLE = f"""
+    QFrame#card {{
+        background-color: {BG_SURFACE};
+        border: 1px solid {BORDER};
+        border-radius: 12px;
+    }}
+"""
+
+TILE_STYLE = f"""
+    QFrame#tile {{
+        background-color: {BG_RAISED};
+        border: none;
+        border-radius: 8px;
+    }}
+"""
+
+SCROLLBAR_STYLE = f"""
+    QScrollBar:vertical {{
+        background: transparent;
+        width: 10px;
+        margin: 2px;
+    }}
+    QScrollBar::handle:vertical {{
+        background-color: {BORDER_STRONG};
+        border-radius: 3px;
+        min-height: 32px;
+    }}
+    QScrollBar::handle:vertical:hover {{ background-color: {TEXT_MUTED}; }}
+    QScrollBar::add-line, QScrollBar::sub-line {{ height: 0px; width: 0px; border: none; }}
+    QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
+"""
 
 
-def panel_style(border_color: str = BORDER, title_color: str = TEXT_SECONDARY) -> str:
-    """A subtly-bordered content panel, replacing thick colored-border group boxes."""
-    return f"""
-        QGroupBox {{
-            font-weight: 600;
-            border: 1px solid {border_color};
-            border-radius: 10px;
-            margin-top: 14px;
-            background-color: {BG_SURFACE};
-        }}
-        QGroupBox::title {{
-            subcontrol-origin: margin;
-            left: 14px;
-            padding: 0 6px;
-            color: {title_color};
-            font-size: 11px;
-        }}
-    """
-
-
-def primary_button_style(min_width: int = 100) -> str:
+def primary_button_style(min_width: int = 64) -> str:
     return f"""
         QPushButton {{
-            padding: 10px 22px;
+            padding: 8px 16px;
             background-color: {ACCENT};
             color: white;
             border: none;
@@ -116,10 +110,10 @@ def primary_button_style(min_width: int = 100) -> str:
     """
 
 
-def secondary_button_style(min_width: int = 100) -> str:
+def secondary_button_style(min_width: int = 64) -> str:
     return f"""
         QPushButton {{
-            padding: 10px 22px;
+            padding: 8px 16px;
             background-color: transparent;
             color: {TEXT_PRIMARY};
             border: 1px solid {BORDER_STRONG};
@@ -134,11 +128,11 @@ def secondary_button_style(min_width: int = 100) -> str:
     """
 
 
-def danger_button_style(min_width: int = 100) -> str:
+def danger_button_style(min_width: int = 64) -> str:
     """A muted outline for reset/destructive actions, not a solid alarm-red fill."""
     return f"""
         QPushButton {{
-            padding: 10px 22px;
+            padding: 8px 16px;
             background-color: transparent;
             color: {DANGER};
             border: 1px solid {DANGER};
@@ -149,6 +143,7 @@ def danger_button_style(min_width: int = 100) -> str:
         }}
         QPushButton:hover {{ background-color: rgba(239, 68, 68, 0.12); }}
         QPushButton:pressed {{ background-color: rgba(239, 68, 68, 0.20); }}
+        QPushButton:disabled {{ color: {TEXT_MUTED}; border-color: {BORDER}; }}
     """
 
 
@@ -174,54 +169,60 @@ def text_surface_style(padding: int = 16, border_radius: int = 10) -> str:
     """
 
 
-TEXT_BROWSER_COMPACT_STYLE = f"""
-    QTextBrowser {{
-        padding: 10px;
-        color: {TEXT_PRIMARY};
-        background-color: {BG_SURFACE};
-        border-radius: 8px;
-        border: 1px solid {BORDER};
-    }}
-"""
-
-TABLE_STYLE = f"""
+TABLE_STYLE = SCROLLBAR_STYLE + f"""
     QTableWidget {{
         color: {TEXT_PRIMARY};
-        background-color: {BG_SURFACE};
-        border-radius: 8px;
-        border: 1px solid {BORDER};
-        gridline-color: {BORDER};
+        background-color: transparent;
+        border: none;
+        outline: none;
     }}
     QTableWidget::item {{
-        padding: 6px 8px;
+        padding: 0 9px;
         border-bottom: 1px solid {BORDER};
     }}
     QTableWidget::item:selected {{
         background-color: {ACCENT_MUTED};
         color: {TEXT_PRIMARY};
     }}
+    QHeaderView {{ background-color: transparent; border: none; }}
     QHeaderView::section {{
-        padding: 8px;
+        padding: 8px 12px;
         color: {TEXT_SECONDARY};
-        background-color: {BG_SURFACE};
+        background-color: transparent;
         border: none;
-        border-bottom: 1px solid {BORDER};
+        border-bottom: 1px solid {BORDER_STRONG};
+    }}
+"""
+
+TAB_STYLE = f"""
+    QTabWidget::pane {{ border: none; border-top: 1px solid {BORDER}; }}
+    QTabBar {{ background: transparent; }}
+    QTabBar::tab {{
+        background-color: transparent;
+        color: {TEXT_SECONDARY};
+        padding: 10px 4px;
+        margin-right: 24px;
+        border: none;
+        border-bottom: 2px solid transparent;
+        font-family: {FONT_STACK};
+        font-size: 11pt;
         font-weight: 600;
     }}
+    QTabBar::tab:selected {{ color: {TEXT_PRIMARY}; border-bottom: 2px solid {ACCENT}; }}
+    QTabBar::tab:hover:!selected {{ color: {TEXT_PRIMARY}; }}
 """
 
 PROGRESS_BAR_STYLE = f"""
     QProgressBar {{
         border: none;
-        border-radius: 4px;
+        border-radius: 3px;
         background-color: {BORDER};
-        height: 8px;
         text-align: center;
         color: transparent;
     }}
     QProgressBar::chunk {{
         background-color: {ACCENT};
-        border-radius: 4px;
+        border-radius: 3px;
     }}
 """
 
@@ -229,15 +230,16 @@ PROGRESS_BAR_STYLE = f"""
 def combo_box_style(min_width: int = 120) -> str:
     return f"""
         QComboBox {{
-            padding: 8px 12px;
-            border: 1px solid {BORDER};
+            padding: 7px 12px;
+            border: 1px solid {BORDER_STRONG};
             border-radius: 8px;
             background-color: {BG_SURFACE};
             color: {TEXT_PRIMARY};
             min-width: {min_width}px;
         }}
+        QComboBox:hover {{ background-color: {BG_SURFACE_HOVER}; }}
         QComboBox:focus {{ border: 1px solid {ACCENT}; }}
-        QComboBox::drop-down {{ border: none; }}
+        QComboBox::drop-down {{ border: none; width: 28px; }}
         QComboBox QAbstractItemView {{
             background-color: {BG_SURFACE};
             color: {TEXT_PRIMARY};
@@ -245,36 +247,3 @@ def combo_box_style(min_width: int = 120) -> str:
             selection-background-color: {ACCENT_MUTED};
         }}
     """
-
-
-LABEL_CHIP_STYLE = f"""
-    QLabel {{
-        padding: 8px 12px;
-        color: {TEXT_SECONDARY};
-    }}
-"""
-
-
-def style_chart_background(figure, *axes) -> None:
-    figure.patch.set_facecolor(BG_SURFACE)
-    for ax in axes:
-        ax.set_facecolor(BG_SURFACE)
-        for spine in ax.spines.values():
-            spine.set_color(BORDER)
-        ax.grid(True, color=BORDER, alpha=0.4, linewidth=0.6)
-        ax.title.set_color(TEXT_PRIMARY)
-
-
-def style_chart_labels(ax) -> None:
-    ax.tick_params(colors=TEXT_SECONDARY)
-    ax.xaxis.label.set_color(TEXT_SECONDARY)
-    ax.yaxis.label.set_color(TEXT_SECONDARY)
-
-
-def style_chart_legend(legend) -> None:
-    if legend is None:
-        return
-    legend.get_frame().set_facecolor(BG_SURFACE)
-    legend.get_frame().set_edgecolor(BORDER)
-    for text in legend.get_texts():
-        text.set_color(TEXT_PRIMARY)

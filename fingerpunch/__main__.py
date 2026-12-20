@@ -10,6 +10,7 @@ from fingerpunch.logging_config import (
     install_excepthook,
     log_file_path,
 )
+from fingerpunch.ui import styles
 from fingerpunch.ui.main_window import TypingPracticeApp
 from fingerpunch.ui.widgets import show_message
 
@@ -21,6 +22,7 @@ def main() -> None:
     install_excepthook()
 
     app = QApplication(sys.argv)
+    app.setFont(styles.ui_font(11))
     QCoreApplication.setApplicationName("FingerPunch")
 
     logger.info("Starting FingerPunch")

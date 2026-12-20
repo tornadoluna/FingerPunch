@@ -33,16 +33,17 @@ As someone who developed the inefficient habit of "fingerpunching" - typing with
 
 ### Implemented
 - Text Generation: Intelligent sentence generation using parts-of-speech
-- Real-time Typing Interface: Color-coded feedback (green/red for correct/incorrect)
+- Real-time Typing Interface: Color-coded feedback (green/red for correct/incorrect), including wrong keys typed in place of a space
+- Live Statistics: Speed, accuracy and time above the text while you type
 - Performance Metrics: WPM, accuracy, and progress tracking
 - Results Display: Comprehensive statistics dialog
 - Reset Functionality: "Try Again" and "New Text" options
 - Text Customization: Adjustable word count (10-500 words)
 - Professional UI: Modern, responsive design with dynamic resizing
-- Automated Testing: 956 pytest tests with 99% coverage, enforced in CI (see Testing & Quality below)
+- Automated Testing: 994 pytest tests with 99% coverage, enforced in CI (see Testing & Quality below)
 - Data Persistence: SQLite database for session history and progress tracking
 - History Viewer: View past sessions with detailed statistics and trends
-- Performance Charts: Visual graphs showing WPM and accuracy progress over time
+- Performance Charts: Speed and accuracy over time on separate axes, with a readout for the session under the pointer
 - Advanced Analytics: MonkeyType-style statistics including personal bests, improvement metrics, and performance by text length
 - Streak Tracking: Monitor daily practice streaks and build typing habits
 - Session Management: Delete a session from the history when a result is not worth keeping
@@ -161,9 +162,9 @@ to the path above to keep your history.
 
 ### Basic Typing Practice
 1. Launch the application
-2. Select desired text length (10-500 words)
+2. Pick a length beside the sample text (10-500 words)
 3. Click "Start" or begin typing to start the timer
-4. Type the displayed text as accurately as possible
+4. Type the displayed text as accurately as possible, with your speed, accuracy and time shown at the top
 5. View results in the completion dialog
 6. Choose "Try Again" or "New Text" to continue
 
@@ -171,15 +172,15 @@ to the path above to keep your history.
 - WPM (Words Per Minute): Typing speed
 - Accuracy: Percentage of correct characters
 - Efficiency: Correct keystrokes / total keystrokes
-- Progress: Real-time completion percentage
+- Progress: The bar under the sample text
 
 ### Viewing Progress History
 1. Click the "View History" button in the main interface
-2. Switch between three main tabs for different views:
-   - **📊 Sessions**: Detailed session data in a table, with the option to delete a session
-   - **📈 Analytics**: Interactive charts with dropdown selector for Performance Overview, Recent Activity, and Performance by Length
-   - **🚀 Progress**: Personal Bests, improvement metrics, and Streaks
-3. Summary statistics show your overall progress and best performances
+2. The tiles at the top show your totals, bests and averages
+3. Switch between three tabs:
+   - **Sessions**: Every session in a table, with the option to delete one
+   - **Analytics**: Speed and accuracy for **All Time** or the **Last 30 Days**, and averages **By Text Length**. Point at a session to read its figures
+   - **Progress**: Personal bests, your first sessions compared with your latest, streaks, and the last 14 days of practice
 
 ### Choosing a Camera
 The camera is off by default and only runs while finger tracking is on. If the
@@ -290,9 +291,11 @@ FingerPunch/
 │       ├── results_dialog.py     # End-of-session results
 │       ├── history_dialog.py     # History, analytics, progress
 │       ├── camera_panel.py       # Camera toggle, preview and status
+│       ├── charts.py             # Chart drawing shared by the dialogs
+│       ├── activity_strip.py     # Sessions per day over two weeks
 │       ├── finger_guide.py       # Next key, its finger and press feedback
 │       ├── calibration_dialog.py # Prompted key presses for calibration
-│       ├── widgets.py            # Typing input and shared dialogs
+│       ├── widgets.py            # Typing input, cards, tiles and shared dialogs
 │       └── styles.py             # Shared dark-theme design system
 ├── tests/                        # Test suite
 │   ├── conftest.py               # Shared Qt and window fixtures
@@ -322,6 +325,8 @@ FingerPunch/
 │   ├── test_main_window.py       # Session lifecycle and rendering
 │   ├── test_results_dialog.py    # End-of-session results
 │   ├── test_history_dialog.py    # History table, charts, deletion
+│   ├── test_charts.py            # Chart contents, ranges and hover
+│   ├── test_activity_strip.py    # Sessions per day
 │   ├── test_typing_input.py      # Paste protection
 │   ├── test_widgets.py           # Message and confirmation dialogs
 │   ├── test_text_generator.py    # Text generation
@@ -349,8 +354,10 @@ FingerPunch/
 - fingerpunch/logging_config.py: 100%
 - fingerpunch/paths.py: 100%
 - fingerpunch/text_diff.py: 100%
+- fingerpunch/ui/activity_strip.py: 100%
 - fingerpunch/ui/calibration_dialog.py: 100%
 - fingerpunch/ui/finger_guide.py: 100%
+- fingerpunch/ui/history_dialog.py: 100%
 - fingerpunch/ui/main_window.py: 100%
 - fingerpunch/ui/results_dialog.py: 100%
 - fingerpunch/ui/widgets.py: 100%
@@ -358,13 +365,13 @@ FingerPunch/
 - fingerpunch/data_manager.py: 99%
 - fingerpunch/stats.py: 99%
 - fingerpunch/ui/camera_panel.py: 99%
-- fingerpunch/ui/history_dialog.py: 98%
+- fingerpunch/ui/charts.py: 99%
 - fingerpunch/camera/detector.py: 97%
 - fingerpunch/__main__.py: 96%
 - fingerpunch/ui/styles.py: 96%
 - fingerpunch/text_generator.py: 95%
 - fingerpunch/camera/model.py: 88%
-- Overall: 99% across 956 automated tests
+- Overall: 99% across 994 automated tests
 
 CI fails if overall coverage drops below 90%. Qt tests run against a real
 widget on the offscreen platform rather than against mocks, so they exercise
@@ -416,7 +423,7 @@ ruff check .
 
 ### Current Benchmarks
 - Startup Time: < 2 seconds
-- Real-time Updates: 100ms intervals
+- Real-time Updates: On every key press
 - Memory Usage: ~50MB
 - Test Execution: about 30 seconds for the full suite
 

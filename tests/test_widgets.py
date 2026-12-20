@@ -1,7 +1,9 @@
 import pytest
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QDialog, QLabel, QPushButton
 
-from fingerpunch.ui.widgets import confirm, show_message
+from fingerpunch.ui import styles
+from fingerpunch.ui.widgets import Card, ComboBox, StatTile, confirm, show_message
 
 
 @pytest.fixture
@@ -32,7 +34,7 @@ class TestShowMessage:
             show_message(parent, "A title", "A message")
 
         assert shown[0].windowTitle() == "A title"
-        assert [label.text() for label in shown[0].findChildren(QLabel)] == ["A message"]
+        assert [label.text() for label in shown[0].findChildren(QLabel)] == ["A title", "A message"]
 
     def test_it_offers_only_a_close_button(self, parent):
         shown, fake_exec = capture_dialog(QDialog.Rejected)
@@ -84,3 +86,55 @@ class TestConfirm:
 
         cancel = next(b for b in shown[0].findChildren(QPushButton) if b.text() == "Cancel")
         assert cancel.isDefault() is True
+
+
+class TestLongMessages:
+    def test_the_dialog_grows_to_fit_the_text(self, parent):
+        shown, fake_exec = capture_dialog(QDialog.Rejected)
+
+        with pytest.MonkeyPatch.context() as m:
+            m.setattr(QDialog, "exec", fake_exec)
+            show_message(parent, "A title", "Short.")
+            show_message(parent, "A title", "A much longer explanation. " * 20)
+
+        short, long = (dialog.layout().totalHeightForWidth(dialog.width()) for dialog in shown)
+        assert long > short
+        assert shown[1].maximumHeight() > long
+
+
+class TestCard:
+    def test_the_heading_is_shown(self, parent):
+        card = Card("A heading", parent)
+
+        assert card.heading.text() == "A heading"
+        assert card.heading.isVisibleTo(card) is True
+
+    def test_a_card_without_a_title_has_no_heading(self, parent):
+        card = Card(parent=parent)
+
+        assert card.heading.isVisibleTo(card) is False
+
+
+class TestStatTile:
+    def test_the_note_only_takes_space_when_there_is_one(self, qapp):
+        plain, noted = StatTile("Speed", "42"), StatTile("Speed", "42", "Dec 1")
+
+        assert plain.note.isVisibleTo(plain) is False
+        assert noted.note.isVisibleTo(noted) is True
+        assert noted.sizeHint().height() > plain.sizeHint().height()
+
+
+class TestComboBox:
+    def test_it_draws_an_arrow_so_it_reads_as_a_dropdown(self, qapp):
+        combo = ComboBox()
+        combo.resize(160, 36)
+        image = combo.grab().toImage()
+        background = QColor(styles.BG_SURFACE)
+
+        arrow = [
+            image.pixelColor(x, y)
+            for x in range(combo.width() - 22, combo.width() - 10)
+            for y in range(12, 24)
+        ]
+
+        assert any(abs(color.lightness() - background.lightness()) > 60 for color in arrow)

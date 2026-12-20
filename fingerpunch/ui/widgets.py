@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import QMimeData, Qt, Signal
-from PySide6.QtGui import QFont, QKeyEvent
+from PySide6.QtCore import QMimeData, QPointF, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QKeyEvent, QPainter, QPaintEvent, QPen
 from PySide6.QtWidgets import (
+    QComboBox,
     QDialog,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -37,58 +39,137 @@ class TypingInput(QTextEdit):
         return
 
 
+def make_label(
+    text: str,
+    size: int,
+    color: str = styles.TEXT_SECONDARY,
+    weight: QFont.Weight = QFont.Weight.Normal,
+) -> QLabel:
+    label = QLabel(text)
+    label.setFont(styles.ui_font(size, weight))
+    label.setStyleSheet(styles.label_style(color))
+    return label
+
+
+def make_button(text: str, style: str) -> QPushButton:
+    button = QPushButton(text)
+    button.setFont(styles.ui_font(11, QFont.Weight.DemiBold))
+    button.setStyleSheet(style)
+    return button
+
+
+class Card(QFrame):
+    def __init__(self, title: str = "", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("card")
+        self.setStyleSheet(styles.CARD_STYLE)
+        self.heading = make_label(title, 12, styles.TEXT_PRIMARY, QFont.Weight.DemiBold)
+        self.heading.setVisible(bool(title))
+
+        self.header = QHBoxLayout()
+        self.header.setSpacing(8)
+        self.header.addWidget(self.heading)
+        self.header.addStretch()
+
+        self.body = QVBoxLayout()
+        self.body.setSpacing(10)
+
+        layout = QVBoxLayout()
+        layout.setContentsMargins(16, 12, 16, 16)
+        layout.setSpacing(10)
+        layout.addLayout(self.header)
+        layout.addLayout(self.body, 1)
+        self.setLayout(layout)
+
+
+class StatTile(QFrame):
+    def __init__(
+        self, label: str, value: str, note: str = "", color: str = styles.TEXT_PRIMARY
+    ) -> None:
+        super().__init__()
+        self.setObjectName("tile")
+        self.setStyleSheet(styles.TILE_STYLE)
+        self.label = make_label(label, 10)
+        self.value = make_label(value, 17, color, QFont.Weight.Bold)
+        self.note = make_label(note, 9, styles.TEXT_MUTED)
+        self.note.setVisible(bool(note))
+
+        layout = QVBoxLayout()
+        layout.setContentsMargins(14, 10, 14, 10)
+        layout.setSpacing(2)
+        layout.addWidget(self.label)
+        layout.addWidget(self.value)
+        layout.addWidget(self.note)
+        self.setLayout(layout)
+
+
+def tile_row(tiles: list[StatTile]) -> QHBoxLayout:
+    row = QHBoxLayout()
+    row.setSpacing(10)
+    for tile in tiles:
+        row.addWidget(tile, 1)
+    return row
+
+
+class ComboBox(QComboBox):
+    def __init__(self, min_width: int = 120) -> None:
+        super().__init__()
+        self.setFont(styles.ui_font(11))
+        self.setStyleSheet(styles.combo_box_style(min_width))
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(QPen(QColor(styles.TEXT_SECONDARY), 1.6, Qt.SolidLine, Qt.RoundCap))
+        x, y = self.width() - 16.0, self.height() / 2 + 2
+        painter.drawPolyline([QPointF(x - 4, y - 4), QPointF(x, y), QPointF(x + 4, y - 4)])
+        painter.end()
+
+
 def _message_dialog(parent: QWidget | None, title: str, message: str) -> tuple[QDialog, QVBoxLayout]:
     dialog = QDialog(parent)
     dialog.setWindowTitle(title)
     dialog.setStyleSheet(styles.WINDOW_STYLE)
-    dialog.setFixedSize(400, 200)
+    dialog.setFixedWidth(420)
 
     layout = QVBoxLayout()
-    layout.setSpacing(16)
-    layout.setContentsMargins(24, 24, 24, 24)
+    layout.setSpacing(10)
+    layout.setContentsMargins(24, 22, 24, 20)
+    layout.addWidget(make_label(title, 14, styles.TEXT_PRIMARY, QFont.Weight.Bold))
 
-    msg_label = QLabel(message)
-    msg_label.setFont(styles.ui_font(12))
-    msg_label.setStyleSheet(f"color: {styles.TEXT_SECONDARY};")
-    msg_label.setWordWrap(True)
-    layout.addWidget(msg_label)
-
+    body = make_label(message, 11)
+    body.setWordWrap(True)
+    layout.addWidget(body)
+    layout.addSpacing(8)
+    dialog.setLayout(layout)
     return dialog, layout
+
+
+def _button_row(buttons: list[QPushButton]) -> QHBoxLayout:
+    row = QHBoxLayout()
+    row.setSpacing(10)
+    row.addStretch()
+    for button in buttons:
+        row.addWidget(button)
+    return row
 
 
 def show_message(parent: QWidget | None, title: str, message: str) -> None:
     """A simple modal message box, styled to match the app."""
     dialog, layout = _message_dialog(parent, title, message)
-
-    close_button = QPushButton("Close")
-    close_button.setFont(styles.ui_font(12, QFont.Weight.DemiBold))
-    close_button.setStyleSheet(styles.secondary_button_style())
+    close_button = make_button("Close", styles.secondary_button_style())
     close_button.clicked.connect(dialog.reject)
-    layout.addWidget(close_button, alignment=Qt.AlignCenter)
-
-    dialog.setLayout(layout)
+    layout.addLayout(_button_row([close_button]))
     dialog.exec()
 
 
 def confirm(parent: QWidget, title: str, message: str, confirm_label: str = "Delete") -> bool:
     dialog, layout = _message_dialog(parent, title, message)
-
-    buttons = QHBoxLayout()
-    buttons.setSpacing(12)
-
-    cancel_button = QPushButton("Cancel")
-    cancel_button.setFont(styles.ui_font(12, QFont.Weight.DemiBold))
-    cancel_button.setStyleSheet(styles.secondary_button_style())
+    cancel_button = make_button("Cancel", styles.secondary_button_style())
     cancel_button.setDefault(True)
     cancel_button.clicked.connect(dialog.reject)
-    buttons.addWidget(cancel_button)
-
-    confirm_button = QPushButton(confirm_label)
-    confirm_button.setFont(styles.ui_font(12, QFont.Weight.DemiBold))
-    confirm_button.setStyleSheet(styles.danger_button_style())
+    confirm_button = make_button(confirm_label, styles.danger_button_style())
     confirm_button.clicked.connect(dialog.accept)
-    buttons.addWidget(confirm_button)
-
-    layout.addLayout(buttons)
-    dialog.setLayout(layout)
+    layout.addLayout(_button_row([cancel_button, confirm_button]))
     return dialog.exec() == QDialog.Accepted

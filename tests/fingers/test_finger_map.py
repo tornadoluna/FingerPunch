@@ -2,7 +2,7 @@ import string
 
 import pytest
 
-from fingerpunch.finger_map import (
+from fingerpunch.fingers.finger_map import (
     FINGERS,
     HOME_KEYS,
     Digit,

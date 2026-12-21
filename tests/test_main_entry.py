@@ -3,7 +3,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from fingerpunch import __main__ as entry
-from fingerpunch.data_manager import StorageError
+from fingerpunch.storage.data_manager import StorageError
 
 
 @pytest.fixture

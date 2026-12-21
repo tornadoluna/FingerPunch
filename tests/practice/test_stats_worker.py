@@ -1,7 +1,7 @@
 """
 Test suite for StatsWorker keystroke counting.
 
-These tests verify the actual StatsWorker implementation from fingerpunch/stats.py,
+These tests verify the actual StatsWorker implementation from fingerpunch/practice/stats.py,
 ensuring that changes to the real code are properly tested.
 """
 
@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from fingerpunch.stats import StatsWorker
+from fingerpunch.practice.stats import StatsWorker
 
 
 class MockApp:

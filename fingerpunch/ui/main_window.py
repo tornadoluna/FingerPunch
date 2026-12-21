@@ -22,18 +22,18 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from fingerpunch.camera.attribution import (
+from fingerpunch.camera.landmarks import LandmarkSnapshot
+from fingerpunch.fingers.attribution import (
     Attribution,
     FingerReport,
     PressAttributor,
     summarise,
 )
-from fingerpunch.camera.keyboard import KeyboardMap
-from fingerpunch.camera.landmarks import LandmarkSnapshot
-from fingerpunch.data_manager import DataManager, StorageError
-from fingerpunch.stats import StatsWorker
-from fingerpunch.text_diff import dirty_range
-from fingerpunch.text_generator import generate_mixed_text
+from fingerpunch.fingers.keyboard import KeyboardMap
+from fingerpunch.practice.stats import StatsWorker
+from fingerpunch.practice.text_diff import dirty_range
+from fingerpunch.practice.text_generator import generate_mixed_text
+from fingerpunch.storage.data_manager import DataManager, StorageError
 from fingerpunch.ui import styles
 from fingerpunch.ui.camera_panel import CALIBRATE_HINT, CameraPanel
 from fingerpunch.ui.finger_guide import FingerGuide

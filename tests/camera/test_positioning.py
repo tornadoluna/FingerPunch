@@ -14,7 +14,7 @@ from fingerpunch.camera.positioning import (
     TOO_FEW_FRAMES,
     evaluate,
 )
-from fingerpunch.finger_map import Hand
+from fingerpunch.fingers.finger_map import Hand
 
 
 def hand(side=Hand.LEFT, x=0.5, y=0.5, confidence=0.95, count=LANDMARKS_PER_HAND):

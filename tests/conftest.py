@@ -40,7 +40,7 @@ def history_dialog():
 
 @pytest.fixture
 def window(qapp, tmp_path, monkeypatch, results_dialog, history_dialog):
-    from fingerpunch.data_manager import DataManager
+    from fingerpunch.storage.data_manager import DataManager
     from fingerpunch.ui import main_window
 
     db_path = tmp_path / "sessions.db"

@@ -4,7 +4,7 @@ import pytest
 from PySide6.QtCore import QStandardPaths
 
 from fingerpunch import paths
-from fingerpunch.data_manager import DataManager
+from fingerpunch.storage.data_manager import DataManager
 
 
 class TestAppDataDir:
@@ -35,7 +35,7 @@ class TestAppDataDir:
 
 class TestDatabaseLocation:
     def test_the_default_database_does_not_follow_the_working_directory(self, tmp_path, monkeypatch):
-        from fingerpunch import data_manager
+        from fingerpunch.storage import data_manager
 
         fixed = tmp_path / "data" / "typingStats.db"
         monkeypatch.setattr(data_manager, "default_database_path", lambda: fixed)
@@ -49,7 +49,7 @@ class TestDatabaseLocation:
         assert first.db_path == second.db_path == str(fixed)
 
     def test_no_database_is_left_in_the_working_directory(self, tmp_path, monkeypatch):
-        from fingerpunch import data_manager
+        from fingerpunch.storage import data_manager
 
         monkeypatch.setattr(data_manager, "default_database_path", lambda: tmp_path / "data" / "db.sqlite")
         work = tmp_path / "work"

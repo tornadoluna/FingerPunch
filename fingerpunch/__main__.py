@@ -4,12 +4,12 @@ import sys
 from PySide6.QtCore import QCoreApplication
 from PySide6.QtWidgets import QApplication
 
-from fingerpunch.data_manager import StorageError
 from fingerpunch.logging_config import (
     configure_logging,
     install_excepthook,
     log_file_path,
 )
+from fingerpunch.storage.data_manager import StorageError
 from fingerpunch.ui import styles
 from fingerpunch.ui.main_window import TypingPracticeApp
 from fingerpunch.ui.widgets import show_message

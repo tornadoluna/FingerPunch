@@ -12,8 +12,8 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
 from matplotlib.font_manager import fontManager
 
-from fingerpunch.data_manager import LengthPerformance, Session
-from fingerpunch.stats import SampleDict
+from fingerpunch.practice.stats import SampleDict
+from fingerpunch.storage.data_manager import LengthPerformance, Session
 from fingerpunch.ui import styles
 
 SPEED_COLOR = styles.ACCENT

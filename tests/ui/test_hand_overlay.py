@@ -8,8 +8,8 @@ from fingerpunch.camera.landmarks import (
     LandmarkSnapshot,
     Point,
 )
-from fingerpunch.camera.overlay import HAND_CONNECTIONS, draw_hands
-from fingerpunch.finger_map import Hand
+from fingerpunch.fingers.finger_map import Hand
+from fingerpunch.ui.hand_overlay import HAND_CONNECTIONS, draw_hands
 
 
 def blank(width=160, height=90):

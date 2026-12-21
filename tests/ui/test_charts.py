@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import matplotlib.dates as mdates
 import pytest
 
-from fingerpunch.data_manager import LengthPerformance, Session
+from fingerpunch.storage.data_manager import LengthPerformance, Session
 from fingerpunch.ui import charts
 
 

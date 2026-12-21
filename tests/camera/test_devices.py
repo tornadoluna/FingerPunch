@@ -154,7 +154,7 @@ class TestRememberingTheChoice:
 
 class TestRealSettingsStore:
     def test_a_data_manager_satisfies_the_settings_protocol(self, tmp_path):
-        from fingerpunch.data_manager import DataManager
+        from fingerpunch.storage.data_manager import DataManager
 
         db = DataManager(str(tmp_path / "s.db"))
 
@@ -163,7 +163,7 @@ class TestRealSettingsStore:
         assert saved_device_index(db) == 3
 
     def test_an_unset_device_defaults_to_zero(self, tmp_path):
-        from fingerpunch.data_manager import DataManager
+        from fingerpunch.storage.data_manager import DataManager
 
         assert saved_device_index(DataManager(str(tmp_path / "s.db"))) == 0
 
@@ -226,7 +226,7 @@ class TestResolutionSetting:
         assert saved_resolution(settings) == (1920, 1080)
 
     def test_it_round_trips_through_a_real_database(self, tmp_path):
-        from fingerpunch.data_manager import DataManager
+        from fingerpunch.storage.data_manager import DataManager
 
         db = DataManager(str(tmp_path / "r.db"))
 

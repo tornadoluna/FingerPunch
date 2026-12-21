@@ -6,9 +6,8 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QPainter, QPaintEvent, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
-from fingerpunch.camera.attribution import Attribution, feedback_message
-from fingerpunch.camera.keyboard import KEY_POSITIONS
-from fingerpunch.finger_map import (
+from fingerpunch.fingers.attribution import Attribution, feedback_message
+from fingerpunch.fingers.finger_map import (
     FINGERS,
     Digit,
     Finger,
@@ -16,6 +15,7 @@ from fingerpunch.finger_map import (
     expected_fingers,
     shift_finger,
 )
+from fingerpunch.fingers.keyboard import KEY_POSITIONS
 from fingerpunch.ui import styles
 
 KEY_SIZE = 26.0

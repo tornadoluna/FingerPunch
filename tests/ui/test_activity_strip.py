@@ -4,7 +4,7 @@ from itertools import pairwise
 import pytest
 from PySide6.QtGui import QColor
 
-from fingerpunch.data_manager import Session
+from fingerpunch.storage.data_manager import Session
 from fingerpunch.ui import styles
 from fingerpunch.ui.activity_strip import (
     STRIP_DAYS,

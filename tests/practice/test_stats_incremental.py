@@ -2,7 +2,7 @@ import random
 
 import pytest
 
-from fingerpunch.stats import StatsWorker
+from fingerpunch.practice.stats import StatsWorker
 
 
 class FakeSession:

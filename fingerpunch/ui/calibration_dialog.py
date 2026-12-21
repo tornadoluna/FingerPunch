@@ -11,10 +11,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from fingerpunch.camera.attribution import KeyboardCalibrator, calibration_finger
-from fingerpunch.camera.keyboard import KeyboardMap
 from fingerpunch.camera.landmarks import LandmarkSnapshot
-from fingerpunch.finger_map import Hand
+from fingerpunch.fingers.attribution import KeyboardCalibrator, calibration_finger
+from fingerpunch.fingers.finger_map import Hand
+from fingerpunch.fingers.keyboard import KeyboardMap
 from fingerpunch.ui import styles
 from fingerpunch.ui.widgets import TypingInput, make_button
 

@@ -1,6 +1,7 @@
 import pytest
 
-from fingerpunch.camera.attribution import (
+from fingerpunch.camera.landmarks import LandmarkSnapshot
+from fingerpunch.fingers.attribution import (
     BUFFER_SECONDS,
     MAX_FRAME_GAP,
     MIN_PRESSES_FOR_ADVICE,
@@ -17,9 +18,8 @@ from fingerpunch.camera.attribution import (
     feedback_message,
     summarise,
 )
-from fingerpunch.camera.keyboard import KEY_POSITIONS, KeyPosition, key_position
-from fingerpunch.camera.landmarks import LandmarkSnapshot
-from fingerpunch.finger_map import FINGERS, Hand, expected_fingers
+from fingerpunch.fingers.finger_map import FINGERS, Hand, expected_fingers
+from fingerpunch.fingers.keyboard import KEY_POSITIONS, KeyPosition, key_position
 from fingerpunch.ui.calibration_dialog import CALIBRATION_KEYS
 from tests.hands import (
     FRAME,

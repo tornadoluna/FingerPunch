@@ -4,14 +4,20 @@ from collections import Counter, deque
 from collections.abc import Iterable
 from typing import NamedTuple
 
-from fingerpunch.camera.keyboard import (
+from fingerpunch.camera.landmarks import DetectedHand, LandmarkSnapshot
+from fingerpunch.fingers.finger_map import (
+    FINGERS,
+    Digit,
+    Finger,
+    Hand,
+    expected_fingers,
+)
+from fingerpunch.fingers.keyboard import (
     KeyboardMap,
     KeySample,
     fit_keyboard,
     key_position,
 )
-from fingerpunch.camera.landmarks import DetectedHand, LandmarkSnapshot
-from fingerpunch.finger_map import FINGERS, Digit, Finger, Hand, expected_fingers
 
 MAX_FRAME_GAP = 0.2
 MAX_REACH = 1.0

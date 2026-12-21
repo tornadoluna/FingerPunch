@@ -8,7 +8,7 @@ from fingerpunch.camera.landmarks import (
     DetectedHand,
     LandmarkSnapshot,
 )
-from fingerpunch.finger_map import Hand
+from fingerpunch.fingers.finger_map import Hand
 from fingerpunch.ui import styles
 
 HAND_CONNECTIONS: tuple[tuple[int, int], ...] = (

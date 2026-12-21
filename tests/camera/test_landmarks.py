@@ -10,7 +10,7 @@ from fingerpunch.camera.landmarks import (
     Point,
     snapshot_from_result,
 )
-from fingerpunch.finger_map import Digit, Finger, Hand
+from fingerpunch.fingers.finger_map import Digit, Finger, Hand
 
 
 def points(count=LANDMARKS_PER_HAND, offset=0.0):

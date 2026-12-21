@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from fingerpunch.data_manager import (
+from fingerpunch.storage.data_manager import (
     DataManager,
     ImprovementMetrics,
     PersonalBest,

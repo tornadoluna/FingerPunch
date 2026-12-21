@@ -46,7 +46,7 @@ pytest --cov=fingerpunch
 ruff check .
 ```
 
-The suite has 1012 tests at 99% line coverage. CI runs it on every pull request. Qt tests drive real widgets on the offscreen platform, and camera tests use synthetic hands, so they never open a device or touch the network.
+The suite has 1012 tests at 99% line coverage. CI runs it on every pull request and fails if coverage drops below 90%. Qt tests drive real widgets on the offscreen platform, and camera tests use synthetic hands, so they never open a device or touch the network.
 
 ## Privacy
 

@@ -5,7 +5,7 @@ from typing import Any, Protocol, TypedDict
 
 from PySide6.QtCore import QObject, Signal
 
-from fingerpunch.text_diff import dirty_range
+from fingerpunch.practice.text_diff import dirty_range
 
 
 class TypingSession(Protocol):

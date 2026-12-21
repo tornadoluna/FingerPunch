@@ -1,6 +1,6 @@
 import pytest
 
-from fingerpunch.text_diff import dirty_range
+from fingerpunch.practice.text_diff import dirty_range
 
 SAMPLE_LENGTH = 100
 

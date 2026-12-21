@@ -8,7 +8,7 @@ from matplotlib.colors import to_hex
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QAbstractItemView, QLabel
 
-from fingerpunch.data_manager import DataManager, Session
+from fingerpunch.storage.data_manager import DataManager, Session
 from fingerpunch.ui import history_dialog, styles
 from fingerpunch.ui.activity_strip import ActivityStrip
 from fingerpunch.ui.history_dialog import (

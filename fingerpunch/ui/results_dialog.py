@@ -5,8 +5,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QVBoxLayout, QWidget
 
-from fingerpunch.camera.attribution import FingerReport, finger_advice
-from fingerpunch.stats import StatsDict
+from fingerpunch.fingers.attribution import FingerReport, finger_advice
+from fingerpunch.practice.stats import StatsDict
 from fingerpunch.ui import charts, styles
 from fingerpunch.ui.widgets import Card, StatTile, make_button, make_label, tile_row
 

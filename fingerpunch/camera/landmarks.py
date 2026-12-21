@@ -4,7 +4,7 @@ import logging
 from typing import Any, NamedTuple, Protocol
 
 from fingerpunch.camera.source import Frame
-from fingerpunch.finger_map import Digit, Finger, Hand
+from fingerpunch.fingers.finger_map import Digit, Finger, Hand
 
 logger = logging.getLogger(__name__)
 

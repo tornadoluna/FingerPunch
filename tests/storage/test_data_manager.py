@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from fingerpunch.data_manager import (
+from fingerpunch.storage.data_manager import (
     MIGRATIONS,
     SCHEMA_VERSION,
     DataManager,
@@ -236,7 +236,7 @@ class TestMigrations:
     def test_reopening_a_current_database_runs_no_migrations(self, db, monkeypatch):
         ran = []
         monkeypatch.setattr(
-            'fingerpunch.data_manager.MIGRATIONS',
+            'fingerpunch.storage.data_manager.MIGRATIONS',
             [lambda conn, step=step: ran.append(step) for step in range(SCHEMA_VERSION)],
         )
 
@@ -252,7 +252,7 @@ class TestMigrations:
             conn.commit()
         ran = []
         monkeypatch.setattr(
-            'fingerpunch.data_manager.MIGRATIONS',
+            'fingerpunch.storage.data_manager.MIGRATIONS',
             [lambda conn: ran.append(1), lambda conn: ran.append(2)],
         )
 
@@ -522,7 +522,7 @@ class TestStreaks:
             assert conn.execute('SELECT COUNT(*) FROM streaks').fetchone()[0] == 1
 
     def test_streak_spans_a_month_boundary(self, db, monkeypatch):
-        from fingerpunch import data_manager
+        from fingerpunch.storage import data_manager
 
         frozen = datetime(2026, 3, 1, 12, 0, 0)
 

@@ -21,6 +21,18 @@ I type with two fingers. Typing tutors measure speed and accuracy, but none of t
 - **Scoring** judges each press against the key the text asked for, so fixing a typo doesn't erase the mistake from either accuracy or the finger score.
 - **Storage** is SQLite with versioned schema migrations, so history survives upgrades.
 
+## Project layout
+
+```
+fingerpunch/
+├── practice/   sample text, live speed and accuracy
+├── fingers/    which finger each key needs, calibration, and which finger pressed it
+├── camera/     webcam capture and hand tracking on a worker thread
+├── storage/    session history in SQLite, with migrations
+└── ui/         windows, dialogs and widgets; start at main_window.py
+tests/          the same folders as the package
+```
+
 ## Tech stack
 
 Python 3.12 · PySide6 (Qt 6) · OpenCV · MediaPipe · matplotlib · SQLite · pytest · ruff · GitHub Actions

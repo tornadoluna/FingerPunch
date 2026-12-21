@@ -9,7 +9,7 @@ from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPaintEvent
 from PySide6.QtWidgets import QWidget
 
-from fingerpunch.data_manager import Session
+from fingerpunch.storage.data_manager import Session
 from fingerpunch.ui import styles
 
 STRIP_DAYS = 14

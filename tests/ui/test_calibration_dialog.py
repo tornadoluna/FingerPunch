@@ -3,9 +3,9 @@ from PySide6.QtGui import QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QDialog
 
-from fingerpunch.camera.attribution import calibration_finger
 from fingerpunch.camera.landmarks import LandmarkSnapshot
-from fingerpunch.finger_map import Hand
+from fingerpunch.fingers.attribution import calibration_finger
+from fingerpunch.fingers.finger_map import Hand
 from fingerpunch.ui.calibration_dialog import (
     BOTH_HANDS_MESSAGE,
     CALIBRATION_KEYS,

@@ -15,7 +15,7 @@ from PySide6.QtGui import QTextCursor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QDialog, QLabel
 
-from fingerpunch.camera.attribution import Attribution, Keystroke
+from fingerpunch.fingers.attribution import Attribution, Keystroke
 from fingerpunch.ui import finger_guide, main_window
 from fingerpunch.ui.results_dialog import NEW_TEXT_RESULT
 from tests import hands

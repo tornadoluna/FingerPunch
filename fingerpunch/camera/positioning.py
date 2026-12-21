@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from typing import NamedTuple
 
 from fingerpunch.camera.landmarks import LANDMARKS_PER_HAND, LandmarkSnapshot
-from fingerpunch.finger_map import Hand
+from fingerpunch.fingers.finger_map import Hand
 
 SAMPLE_SECONDS = 3.0
 MIN_SAMPLES = 10

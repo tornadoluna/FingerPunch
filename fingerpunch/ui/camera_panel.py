@@ -24,15 +24,15 @@ from fingerpunch.camera.devices import (
     saved_resolution,
 )
 from fingerpunch.camera.image import frame_to_image
-from fingerpunch.camera.keyboard import KeyboardMap
 from fingerpunch.camera.landmarks import LandmarkSnapshot
 from fingerpunch.camera.model import ModelDownload, ensure_model, is_downloaded
-from fingerpunch.camera.overlay import draw_hands
 from fingerpunch.camera.positioning import NO_FRAMES, SAMPLE_SECONDS, evaluate
 from fingerpunch.camera.source import Frame, OpenCVCamera
 from fingerpunch.camera.worker import CameraController
+from fingerpunch.fingers.keyboard import KeyboardMap
 from fingerpunch.ui import styles
 from fingerpunch.ui.calibration_dialog import CalibrationDialog
+from fingerpunch.ui.hand_overlay import draw_hands
 from fingerpunch.ui.widgets import Card, ComboBox, make_button, make_label
 
 logger = logging.getLogger(__name__)

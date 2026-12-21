@@ -1,4 +1,3 @@
-from fingerpunch.camera.keyboard import KeyboardMap, KeyPosition, key_position
 from fingerpunch.camera.landmarks import (
     FINGERTIP_LANDMARKS,
     LANDMARKS_PER_HAND,
@@ -6,7 +5,8 @@ from fingerpunch.camera.landmarks import (
     LandmarkSnapshot,
     Point,
 )
-from fingerpunch.finger_map import HOME_KEYS, Digit, Finger, Hand
+from fingerpunch.fingers.finger_map import HOME_KEYS, Digit, Finger, Hand
+from fingerpunch.fingers.keyboard import KeyboardMap, KeyPosition, key_position
 
 FRAME = 0.066
 KEYBOARD = KeyboardMap((-20.0, 2.0, 15.0), (1.0, 12.0, -7.0))

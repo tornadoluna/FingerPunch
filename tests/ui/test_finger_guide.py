@@ -4,8 +4,8 @@ import pytest
 from PySide6.QtCore import QPointF
 from PySide6.QtGui import QColor
 
-from fingerpunch.camera.attribution import Attribution, Keystroke
-from fingerpunch.finger_map import Digit, Hand, expected_fingers
+from fingerpunch.fingers.attribution import Attribution, Keystroke
+from fingerpunch.fingers.finger_map import Digit, Hand, expected_fingers
 from fingerpunch.ui import finger_guide, styles
 from fingerpunch.ui.finger_guide import (
     EITHER_THUMB,

@@ -2,14 +2,14 @@ import random
 
 import pytest
 
-from fingerpunch.camera.keyboard import (
+from fingerpunch.fingers.finger_map import expected_fingers
+from fingerpunch.fingers.keyboard import (
     KEY_POSITIONS,
     MIN_SAMPLES,
     KeySample,
     fit_keyboard,
     key_position,
 )
-from fingerpunch.finger_map import expected_fingers
 from fingerpunch.ui.calibration_dialog import CALIBRATION_KEYS
 from tests.hands import KEYBOARD, image_point
 

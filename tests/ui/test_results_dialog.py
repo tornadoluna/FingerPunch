@@ -3,8 +3,8 @@
 import pytest
 from PySide6.QtWidgets import QDialog, QLabel
 
-from fingerpunch.camera.attribution import FingerCount, FingerReport, KeySlip
-from fingerpunch.finger_map import Digit, Finger, Hand
+from fingerpunch.fingers.attribution import FingerCount, FingerReport, KeySlip
+from fingerpunch.fingers.finger_map import Digit, Finger, Hand
 from fingerpunch.ui.results_dialog import NEW_TEXT_RESULT, ResultsDialog
 
 

@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 import pytest
 
-from fingerpunch.data_manager import DataManager, StorageError
+from fingerpunch.storage.data_manager import DataManager, StorageError
 from fingerpunch.ui import history_dialog, main_window
 
 

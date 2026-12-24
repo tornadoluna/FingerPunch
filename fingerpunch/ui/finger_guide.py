@@ -17,6 +17,7 @@ from fingerpunch.fingers.finger_map import (
 )
 from fingerpunch.fingers.keyboard import KEY_POSITIONS
 from fingerpunch.ui import styles
+from fingerpunch.ui.palette import FINGER_LETTERS, STANDARD, Palette
 
 KEY_SIZE = 26.0
 KEY_GAP = 3.0
@@ -34,13 +35,7 @@ OUTLINE_WIDTH = 2.0
 DIM_STRENGTH = 0.3
 MISTAKE_MS = 3000
 
-FINGER_COLORS: dict[Digit, str] = {
-    Digit.PINKY: "#db2777",
-    Digit.RING: "#9333ea",
-    Digit.MIDDLE: "#2563eb",
-    Digit.INDEX: "#0d9488",
-    Digit.THUMB: "#64748b",
-}
+MARKER_INSET = 2.0
 LEFT_HAND_LINES: dict[Digit, tuple[float, float, float, float]] = {
     Digit.PINKY: (9.0, 72.0, 9.0, 36.0),
     Digit.RING: (25.0, 68.0, 25.0, 19.0),
@@ -124,8 +119,8 @@ def _palm(hand: Hand) -> QRectF:
     )
 
 
-def finger_color(finger: Finger, active: bool) -> QColor:
-    color = QColor(FINGER_COLORS[finger.digit])
+def finger_color(finger: Finger, active: bool, palette: Palette = STANDARD) -> QColor:
+    color = QColor(palette.fingers[finger.digit])
     if active:
         return color
     base = QColor(styles.BG_SURFACE)
@@ -143,6 +138,11 @@ class GuideView(QWidget):
         self.setFixedSize(VIEW_WIDTH, VIEW_HEIGHT)
         self.target: str | None = None
         self.mistake: Attribution | None = None
+        self.palette = STANDARD
+
+    def set_palette(self, palette: Palette) -> None:
+        self.palette = palette
+        self.update()
 
     def show_target(self, character: str | None) -> None:
         if character != self.target:
@@ -187,17 +187,24 @@ class GuideView(QWidget):
             label = "shift" if hand is Hand.LEFT else "⇧"
             self._draw_key(painter, shift_rect(hand), label, finger, finger == holder, False)
 
-    @staticmethod
     def _draw_key(
-        painter: QPainter, rect: QRectF, label: str, finger: Finger, active: bool, wrong: bool
+        self, painter: QPainter, rect: QRectF, label: str, finger: Finger, active: bool, wrong: bool
     ) -> None:
-        painter.setPen(QPen(QColor(styles.WARNING), OUTLINE_WIDTH) if wrong else Qt.NoPen)
-        painter.setBrush(finger_color(finger, active))
+        painter.setPen(QPen(QColor(self.palette.incorrect), OUTLINE_WIDTH) if wrong else Qt.NoPen)
+        painter.setBrush(finger_color(finger, active, self.palette))
         painter.drawRoundedRect(rect, KEY_RADIUS, KEY_RADIUS)
         weight = QFont.Weight.Bold if active else QFont.Weight.Normal
+        ink = QColor(styles.BG_WINDOW if active else styles.TEXT_PRIMARY)
         painter.setFont(styles.ui_font(9 if len(label) == 1 else 7, weight))
-        painter.setPen(QColor(styles.TEXT_PRIMARY if active else styles.TEXT_SECONDARY))
+        painter.setPen(ink)
         painter.drawText(rect, Qt.AlignCenter, label)
+        if self.palette.markers:
+            painter.setFont(styles.ui_font(5, QFont.Weight.Bold))
+            painter.drawText(
+                rect.adjusted(0, 0, -MARKER_INSET, 0),
+                Qt.AlignRight | Qt.AlignBottom,
+                FINGER_LETTERS[finger.digit],
+            )
 
     def _draw_hand(self, painter: QPainter, hand: Hand) -> None:
         active = self.active_fingers()
@@ -212,16 +219,29 @@ class GuideView(QWidget):
             start, end = finger_line(finger)
             if finger == used:
                 self._draw_finger(
-                    painter, start, end, QColor(styles.WARNING), FINGER_WIDTH + 2 * OUTLINE_WIDTH
+                    painter,
+                    start,
+                    end,
+                    QColor(self.palette.incorrect),
+                    FINGER_WIDTH + 2 * OUTLINE_WIDTH,
                 )
             self._draw_finger(
-                painter, start, end, finger_color(finger, finger in active), FINGER_WIDTH
+                painter, start, end, finger_color(finger, finger in active, self.palette), FINGER_WIDTH
             )
+            if self.palette.markers:
+                self._draw_marker(painter, end, digit, finger in active)
         painter.setFont(styles.ui_font(8, QFont.Weight.DemiBold))
         painter.setPen(QColor(styles.TEXT_SECONDARY))
         painter.drawText(
             palm.adjusted(0, 14, 0, 0), Qt.AlignCenter, _capitalised(hand.value)
         )
+
+    @staticmethod
+    def _draw_marker(painter: QPainter, tip: QPointF, digit: Digit, active: bool) -> None:
+        painter.setFont(styles.ui_font(6, QFont.Weight.Bold))
+        painter.setPen(QColor(styles.BG_WINDOW if active else styles.TEXT_PRIMARY))
+        box = QRectF(tip.x() - FINGER_WIDTH / 2, tip.y() - FINGER_WIDTH / 2, FINGER_WIDTH, FINGER_WIDTH)
+        painter.drawText(box, Qt.AlignCenter, FINGER_LETTERS[digit])
 
     @staticmethod
     def _draw_finger(
@@ -241,6 +261,7 @@ class FingerGuide(QWidget):
         self._mistake_timer.setSingleShot(True)
         self._mistake_timer.setInterval(MISTAKE_MS)
         self._mistake_timer.timeout.connect(self._end_mistake)
+        self.palette = STANDARD
 
         self.view = GuideView()
         self.title = self._label(11, QFont.Weight.Normal, styles.TEXT_SECONDARY)
@@ -284,6 +305,10 @@ class FingerGuide(QWidget):
         self.title.setText(NO_KEY_TITLE if finished else FIX_TITLE)
         self.finger.setText("")
 
+    def set_palette(self, palette: Palette) -> None:
+        self.palette = palette
+        self.view.set_palette(palette)
+
     def set_hint(self, hint: str) -> None:
         self._hint = hint
         self._end_mistake()
@@ -294,13 +319,13 @@ class FingerGuide(QWidget):
             self._correct += attribution.correct
             self.tally.setText(f"Correct finger: {self._correct} of {self._checked}")
             if not attribution.correct:
-                self._set_feedback(feedback_message(attribution), styles.WARNING)
+                self._set_feedback(feedback_message(attribution), self.palette.incorrect)
                 self.view.show_mistake(attribution)
                 self._mistake_timer.start()
                 return
         if self._mistake_timer.isActive():
             return
-        color = styles.SUCCESS if attribution.correct else styles.TEXT_MUTED
+        color = self.palette.correct if attribution.correct else styles.TEXT_MUTED
         self._set_feedback(feedback_message(attribution), color)
 
     def reset(self) -> None:

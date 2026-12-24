@@ -18,7 +18,7 @@ I type with two fingers. Typing tutors measure speed and accuracy, but none of t
 - **Capture** runs on a worker thread (OpenCV) so the UI never waits on the camera. MediaPipe finds 21 landmarks per hand in each frame.
 - **Calibration** fits an affine transform from the key presses to their positions in the camera picture, sets aside a few slips, and refuses a fit that doesn't line up.
 - **Attribution** takes the fingertip positions at the moment of each keystroke and picks the one nearest the key. When the correct finger is almost as close as the nearest one, or no finger is near the key, the press is reported as "not seen" rather than guessed.
-- **Practice text** comes from a small grammar. Words are tagged so that verbs only take subjects and objects that fit (people read letters, dogs chase buses), verbs agree with their subjects, and sentences vary in shape. Every passage hits the chosen word count exactly and uses only keys the finger guide can name.
+- **Practice text** comes from a small grammar. Words are tagged so that verbs only take subjects and objects that fit (people read letters, dogs chase buses), verbs agree with their subjects, and sentences vary in shape. Every passage hits the chosen word count exactly and uses only keys the finger guide can name. One or two spaces after each period is a toggle, and switching it re-spaces the passage you have.
 - **Scoring** judges each press against the key the text asked for, so fixing a typo doesn't erase the mistake from either accuracy or the finger score.
 - **Storage** is SQLite with versioned schema migrations, so history survives upgrades.
 

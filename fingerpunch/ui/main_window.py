@@ -32,7 +32,7 @@ from fingerpunch.fingers.attribution import (
 from fingerpunch.fingers.keyboard import KeyboardMap
 from fingerpunch.practice.stats import StatsWorker
 from fingerpunch.practice.text_diff import dirty_range
-from fingerpunch.practice.text_generator import generate_mixed_text
+from fingerpunch.practice.text_generator import generate_mixed_text, respace
 from fingerpunch.storage.data_manager import DataManager, StorageError
 from fingerpunch.ui import styles
 from fingerpunch.ui.camera_panel import CALIBRATE_HINT, CameraPanel
@@ -42,6 +42,7 @@ from fingerpunch.ui.results_dialog import NEW_TEXT_RESULT, ResultsDialog
 from fingerpunch.ui.widgets import (
     Card,
     ComboBox,
+    ToggleSwitch,
     TypingInput,
     make_button,
     make_label,
@@ -53,6 +54,8 @@ logger = logging.getLogger(__name__)
 
 TRACKING_HINT = "Start finger tracking below to have your fingers checked."
 WORD_COUNTS: tuple[int, ...] = (10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 150, 200, 300, 500)
+SENTENCE_GAP_SETTING = "sentence_gap"
+SENTENCE_GAPS: tuple[int, ...] = (1, 2)
 NO_VALUE = "\u2013"
 MIN_SPEED_SECONDS = 2
 
@@ -76,6 +79,15 @@ _CHARACTER_FORMATS = {
 }
 
 
+def saved_sentence_gap(settings: DataManager) -> int:
+    try:
+        value = settings.get_setting(SENTENCE_GAP_SETTING, 1)
+    except StorageError:
+        logger.exception("Could not read the sentence spacing")
+        return 1
+    return value if isinstance(value, int) and value in SENTENCE_GAPS else 1
+
+
 class TypingPracticeApp(QWidget):
     stats_updated = Signal(str, str, str)
     text_updated = Signal(str)
@@ -83,7 +95,9 @@ class TypingPracticeApp(QWidget):
     def __init__(self) -> None:
         super().__init__()
         self.text_length: int = 50
-        self._sample_text: str = generate_mixed_text(length=50)
+        self.data_manager = DataManager()
+        self.sentence_gap: int = saved_sentence_gap(self.data_manager)
+        self._sample_text: str = self._new_text()
         self._highlighted: str = ""
         self._wrong_fingers: set[int] = set()
         self.start_time: float | None = None
@@ -99,7 +113,6 @@ class TypingPracticeApp(QWidget):
         self.progress_bar.setTextVisible(False)
         self.progress_bar.setFixedHeight(6)
         self.progress_bar.setStyleSheet(styles.PROGRESS_BAR_STYLE)
-        self.data_manager = DataManager()
         self.attributor = PressAttributor()
         self.attributions: list[Attribution] = []
         self._init_ui()
@@ -176,6 +189,13 @@ class TypingPracticeApp(QWidget):
 
     def _build_sample_card(self) -> Card:
         card = Card("Sample Text")
+
+        self.spacing_switch = ToggleSwitch("Double space")
+        self.spacing_switch.setChecked(self.sentence_gap == 2)
+        self.spacing_switch.setToolTip("Two spaces after each period instead of one")
+        self.spacing_switch.toggled.connect(self.on_spacing_toggled)
+        card.header.addWidget(self.spacing_switch)
+        card.header.addSpacing(8)
 
         self.word_count_combo = ComboBox(min_width=76)
         for count in WORD_COUNTS:
@@ -304,8 +324,20 @@ class TypingPracticeApp(QWidget):
         self.progress_bar.setValue(0)
         self.stats_updated.emit("0", "0%", "0s")
 
+    def _new_text(self) -> str:
+        return respace(generate_mixed_text(length=self.text_length), self.sentence_gap)
+
     def load_new_sample_text(self) -> None:
-        self.sample_text = generate_mixed_text(length=self.text_length)
+        self.sample_text = self._new_text()
+        self.reset_practice()
+
+    def on_spacing_toggled(self, double: bool) -> None:
+        self.sentence_gap = 2 if double else 1
+        try:
+            self.data_manager.save_setting(SENTENCE_GAP_SETTING, self.sentence_gap)
+        except StorageError:
+            logger.exception("Could not save the sentence spacing")
+        self.sample_text = respace(self.sample_text, self.sentence_gap)
         self.reset_practice()
 
     def on_word_count_changed(self, position: int) -> None:

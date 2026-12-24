@@ -2,9 +2,29 @@ from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import QMimeData, QPointF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QKeyEvent, QPainter, QPaintEvent, QPen
+from PySide6.QtCore import (
+    QEvent,
+    QMimeData,
+    QObject,
+    QPoint,
+    QPointF,
+    QRectF,
+    QSize,
+    Qt,
+    Signal,
+)
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QFontMetrics,
+    QKeyEvent,
+    QPainter,
+    QPaintEvent,
+    QPen,
+)
 from PySide6.QtWidgets import (
+    QAbstractButton,
+    QApplication,
     QComboBox,
     QDialog,
     QFrame,
@@ -12,6 +32,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QTextEdit,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
@@ -125,6 +146,83 @@ class ComboBox(QComboBox):
         x, y = self.width() - 16.0, self.height() / 2 + 2
         painter.drawPolyline([QPointF(x - 4, y - 4), QPointF(x, y), QPointF(x + 4, y - 4)])
         painter.end()
+
+
+class ToggleSwitch(QAbstractButton):
+    TRACK_WIDTH = 34
+    TRACK_HEIGHT = 18
+    KNOB_MARGIN = 3
+    LABEL_GAP = 8
+
+    def __init__(self, text: str = "", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setText(text)
+        self.setCheckable(True)
+        self.setFont(styles.ui_font(11))
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.TabFocus)
+
+    def sizeHint(self) -> QSize:
+        label = QFontMetrics(self.font()).horizontalAdvance(self.text())
+        width = self.TRACK_WIDTH + (self.LABEL_GAP + label if self.text() else 0)
+        return QSize(width + 2, max(self.TRACK_HEIGHT + 4, QFontMetrics(self.font()).height()))
+
+    def track_rect(self) -> QRectF:
+        top = (self.height() - self.TRACK_HEIGHT) / 2
+        return QRectF(1, top, self.TRACK_WIDTH, self.TRACK_HEIGHT)
+
+    def knob_rect(self) -> QRectF:
+        track = self.track_rect()
+        size = self.TRACK_HEIGHT - 2 * self.KNOB_MARGIN
+        left = track.right() - self.KNOB_MARGIN - size if self.isChecked() else track.left() + self.KNOB_MARGIN
+        return QRectF(left, track.top() + self.KNOB_MARGIN, size, size)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        track = self.track_rect()
+        outline = QPen(QColor(styles.ACCENT), 2) if self.hasFocus() else Qt.NoPen
+        painter.setPen(outline)
+        painter.setBrush(QColor(styles.ACCENT if self.isChecked() else styles.BORDER_STRONG))
+        painter.drawRoundedRect(track, track.height() / 2, track.height() / 2)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(styles.TEXT_PRIMARY))
+        painter.drawEllipse(self.knob_rect())
+        if self.text():
+            painter.setPen(QColor(styles.TEXT_PRIMARY if self.isChecked() else styles.TEXT_SECONDARY))
+            painter.drawText(
+                QRectF(track.right() + self.LABEL_GAP, 0, self.width(), self.height()),
+                Qt.AlignVCenter | Qt.AlignLeft,
+                self.text(),
+            )
+        painter.end()
+
+
+class EdgeToolTips(QObject):
+    GAP = 4
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if event.type() != QEvent.Type.ToolTip or not isinstance(watched, QWidget) or not watched.toolTip():
+            return False
+        corner = watched.mapToGlobal(QPoint(0, watched.height() + self.GAP))
+        QToolTip.showText(corner, watched.toolTip(), watched, watched.rect())
+        tip = visible_tooltip()
+        if tip is not None:
+            screen = watched.screen().availableGeometry()
+            size = tip.frameGeometry().size()
+            x = min(corner.x(), screen.right() + 1 - size.width())
+            y = corner.y()
+            if y + size.height() > screen.bottom() + 1:
+                y = watched.mapToGlobal(QPoint(0, 0)).y() - self.GAP - size.height()
+            tip.move(x, y)
+        return True
+
+
+def visible_tooltip() -> QLabel | None:
+    for widget in QApplication.topLevelWidgets():
+        if widget.metaObject().className() == "QTipLabel" and widget.isVisible():
+            return widget
+    return None
 
 
 def _message_dialog(parent: QWidget | None, title: str, message: str) -> tuple[QDialog, QVBoxLayout]:

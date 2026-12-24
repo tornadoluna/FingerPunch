@@ -75,6 +75,16 @@ TILE_STYLE = f"""
     }}
 """
 
+TOOLTIP_STYLE = f"""
+    QToolTip {{
+        background-color: {BG_RAISED};
+        color: {TEXT_PRIMARY};
+        border: 1px solid {BORDER_STRONG};
+        border-radius: 6px;
+        padding: 5px 8px;
+    }}
+"""
+
 SCROLLBAR_STYLE = f"""
     QScrollBar:vertical {{
         background: transparent;

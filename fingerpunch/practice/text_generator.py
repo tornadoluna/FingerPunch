@@ -264,18 +264,20 @@ class TextWriter:
 
     def _sentence(self) -> str:
         form = self._rng.choices(list(FORM_WEIGHTS), weights=list(FORM_WEIGHTS.values()))[0]
-        if form is Form.OPENER:
-            opener, placed = self._opener()
-            return finish(f"{opener}, {self.clause(placed=placed)}")
-        if form is Form.LINKED:
-            return finish(f"{self.clause()}, {self._rng.choice(LINKS)} {self.clause()}")
-        if form is Form.TRAILING:
-            return finish(f"{self.clause()} {self._rng.choice(TRAILING_JOINS)} {self.clause(main=False)}")
-        if form is Form.LEADING:
-            return finish(f"{self._rng.choice(LEADING_JOINS)} {self.clause(main=False)}, {self.clause()}")
-        if form is Form.SHORT:
-            return finish(self._short_clause())
-        return finish(self.clause())
+        match form:
+            case Form.OPENER:
+                opener, placed = self._opener()
+                return finish(f"{opener}, {self.clause(placed=placed)}")
+            case Form.LINKED:
+                return finish(f"{self.clause()}, {self._rng.choice(LINKS)} {self.clause()}")
+            case Form.TRAILING:
+                return finish(f"{self.clause()} {self._rng.choice(TRAILING_JOINS)} {self.clause(main=False)}")
+            case Form.LEADING:
+                return finish(f"{self._rng.choice(LEADING_JOINS)} {self.clause(main=False)}, {self.clause()}")
+            case Form.SHORT:
+                return finish(self._short_clause())
+            case _:
+                return finish(self.clause())
 
     def short_sentence(self, words: int) -> str:
         if words == 1:

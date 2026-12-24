@@ -38,7 +38,9 @@ from fingerpunch.ui import styles
 from fingerpunch.ui.camera_panel import CALIBRATE_HINT, CameraPanel
 from fingerpunch.ui.finger_guide import FingerGuide
 from fingerpunch.ui.history_dialog import HistoryDialog
+from fingerpunch.ui.palette import Palette, remember_palette, saved_palette
 from fingerpunch.ui.results_dialog import NEW_TEXT_RESULT, ResultsDialog
+from fingerpunch.ui.settings_dialog import SettingsDialog
 from fingerpunch.ui.widgets import (
     Card,
     ComboBox,
@@ -71,12 +73,13 @@ def _character_format(
     return text_format
 
 
-_CHARACTER_FORMATS = {
-    "untyped": _character_format(None),
-    "correct": _character_format(styles.SUCCESS),
-    "incorrect": _character_format(styles.DANGER, background=styles.DANGER_MUTED),
-    "wrong_finger": _character_format(styles.WARNING, underlined=True),
-}
+def character_formats(palette: Palette) -> dict[str, QTextCharFormat]:
+    return {
+        "untyped": _character_format(None),
+        "correct": _character_format(palette.correct),
+        "incorrect": _character_format(palette.incorrect, background=palette.incorrect_background),
+        "wrong_finger": _character_format(styles.WARNING, underlined=True),
+    }
 
 
 def saved_sentence_gap(settings: DataManager) -> int:
@@ -97,6 +100,8 @@ class TypingPracticeApp(QWidget):
         self.text_length: int = 50
         self.data_manager = DataManager()
         self.sentence_gap: int = saved_sentence_gap(self.data_manager)
+        self.palette: Palette = saved_palette(self.data_manager)
+        self._formats = character_formats(self.palette)
         self._sample_text: str = self._new_text()
         self._highlighted: str = ""
         self._wrong_fingers: set[int] = set()
@@ -171,7 +176,9 @@ class TypingPracticeApp(QWidget):
         self.reset_button.clicked.connect(self.reset_practice)
         self.history_button = make_button("View History", styles.secondary_button_style())
         self.history_button.clicked.connect(self.show_history_dialog)
-        for button in (self.start_button, self.reset_button, self.history_button):
+        self.settings_button = make_button("Settings", styles.secondary_button_style())
+        self.settings_button.clicked.connect(self.show_settings_dialog)
+        for button in (self.start_button, self.reset_button, self.history_button, self.settings_button):
             row.addWidget(button)
         return row
 
@@ -219,6 +226,7 @@ class TypingPracticeApp(QWidget):
         card.body.addWidget(self.text_label, 1)
         card.body.addWidget(self.progress_bar)
         self.guide = FingerGuide()
+        self.guide.set_palette(self.palette)
         card.body.addWidget(self.guide)
         return card
 
@@ -404,7 +412,7 @@ class TypingPracticeApp(QWidget):
                 run_end += 1
             cursor.setPosition(run_start)
             cursor.setPosition(run_end, QTextCursor.KeepAnchor)
-            cursor.setCharFormat(_CHARACTER_FORMATS[state])
+            cursor.setCharFormat(self._formats[state])
             run_start = run_end
 
     def update_stats(self, wpm: str, accuracy: str) -> None:
@@ -440,6 +448,18 @@ class TypingPracticeApp(QWidget):
             self.reset_practice()
         elif result == NEW_TEXT_RESULT:
             self.load_new_sample_text()
+
+    def show_settings_dialog(self) -> None:
+        dialog = SettingsDialog(self.palette, self)
+        dialog.palette_chosen.connect(self.apply_palette)
+        dialog.exec()
+
+    def apply_palette(self, palette: Palette) -> None:
+        self.palette = palette
+        self._formats = character_formats(palette)
+        self.guide.set_palette(palette)
+        remember_palette(self.data_manager, palette)
+        self._paint_range(0, len(self.sample_text), self._highlighted)
 
     def show_history_dialog(self) -> None:
         try:

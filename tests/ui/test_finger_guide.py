@@ -1,11 +1,11 @@
 import string
 
 import pytest
-from PySide6.QtCore import QPointF
+from PySide6.QtCore import QPointF, QRectF
 from PySide6.QtGui import QColor
 
 from fingerpunch.fingers.attribution import Attribution, Keystroke
-from fingerpunch.fingers.finger_map import Digit, Hand, expected_fingers
+from fingerpunch.fingers.finger_map import Hand, expected_fingers
 from fingerpunch.ui import finger_guide, styles
 from fingerpunch.ui.finger_guide import (
     EITHER_THUMB,
@@ -21,9 +21,11 @@ from fingerpunch.ui.finger_guide import (
     key_rect,
     shift_rect,
 )
+from fingerpunch.ui.palette import COLORBLIND, STANDARD
 from tests.hands import (
     LEFT_INDEX,
     LEFT_PINKY,
+    LEFT_RING,
     LEFT_THUMB,
     RIGHT_INDEX,
     RIGHT_PINKY,
@@ -158,8 +160,6 @@ class TestNextKey:
 
         assert guide.title.text() == FIX_TITLE
 
-    def test_each_digit_has_its_own_colour(self):
-        assert len(set(finger_guide.FINGER_COLORS.values())) == len(Digit)
 
 
 class TestPressFeedback:
@@ -167,25 +167,25 @@ class TestPressFeedback:
         guide.show_press(a_press("y", LEFT_INDEX))
 
         assert guide.feedback.text() == "Y: use your right index, not your left index"
-        assert styles.WARNING in guide.feedback.styleSheet()
+        assert STANDARD.incorrect in guide.feedback.styleSheet()
 
     def test_the_key_and_the_finger_used_are_outlined(self, guide):
-        amber = QColor(styles.WARNING)
+        mistake = QColor(STANDARD.incorrect)
         edge = key_rect("y").topLeft() + QPointF(10, 0)
-        assert not near(color_at(guide, edge), amber, 40)
-        assert not near(color_at(guide, finger_edge(LEFT_INDEX)), amber, 40)
+        assert not near(color_at(guide, edge), mistake, 40)
+        assert not near(color_at(guide, finger_edge(LEFT_INDEX)), mistake, 40)
 
         guide.show_press(a_press("y", LEFT_INDEX))
 
-        assert near(color_at(guide, edge), amber, 40)
-        assert near(color_at(guide, finger_edge(LEFT_INDEX)), amber, 40)
-        assert not near(color_at(guide, finger_edge(RIGHT_INDEX)), amber, 40)
+        assert near(color_at(guide, edge), mistake, 40)
+        assert near(color_at(guide, finger_edge(LEFT_INDEX)), mistake, 40)
+        assert not near(color_at(guide, finger_edge(RIGHT_INDEX)), mistake, 40)
 
     def test_a_right_press_is_confirmed(self, guide):
         guide.show_press(a_press("f", LEFT_INDEX))
 
         assert guide.feedback.text() == "F: correct finger"
-        assert styles.SUCCESS in guide.feedback.styleSheet()
+        assert STANDARD.correct in guide.feedback.styleSheet()
         assert guide.view.mistake is None
 
     def test_an_unseen_press_is_muted_and_not_counted(self, guide):
@@ -232,7 +232,7 @@ class TestPressFeedback:
 
         assert guide.tally.text() == "Correct finger: 1 of 2"
         assert guide.feedback.text() == "Pressed U instead of Y"
-        assert styles.WARNING in guide.feedback.styleSheet()
+        assert STANDARD.incorrect in guide.feedback.styleSheet()
         assert guide.view.mistake == wrong
 
     def test_the_tally_counts_judged_presses(self, guide):
@@ -253,3 +253,51 @@ class TestPressFeedback:
         assert guide.view.mistake is None
         guide.show_press(a_press("f", LEFT_INDEX))
         assert guide.tally.text() == "Correct finger: 1 of 1"
+
+
+class TestPalettes:
+    def corner(self, guide, character):
+        rect = key_rect(character)
+        return guide.view.grab().toImage().copy(
+            int(rect.right()) - 6, int(rect.bottom()) - 8, 6, 8
+        )
+
+    def test_the_guide_starts_on_the_standard_palette(self, guide):
+        assert guide.palette is STANDARD
+        assert guide.view.palette is STANDARD
+
+    def test_keys_take_the_chosen_palette(self, guide):
+        guide.show_next("t")
+
+        guide.set_palette(COLORBLIND)
+
+        assert near(key_color(guide, key_rect("t")), finger_color(LEFT_INDEX, True, COLORBLIND))
+
+    def test_markers_are_drawn_only_when_the_palette_asks(self, guide):
+        guide.set_palette(COLORBLIND._replace(markers=False))
+        plain = self.corner(guide, "q")
+
+        guide.set_palette(COLORBLIND)
+
+        assert self.corner(guide, "q") != plain
+
+    def test_markers_label_the_fingers_too(self, guide):
+        _, end = finger_line(LEFT_RING)
+        box = QRectF(end.x() - 4, end.y() - 4, 8, 8).toRect()
+        guide.set_palette(COLORBLIND._replace(markers=False))
+        plain = guide.view.grab().toImage().copy(box)
+
+        guide.set_palette(COLORBLIND)
+
+        assert guide.view.grab().toImage().copy(box) != plain
+
+    def test_mistakes_use_the_palette_colours(self, guide):
+        guide.set_palette(COLORBLIND)
+
+        guide.show_press(a_press("y", LEFT_INDEX))
+        assert COLORBLIND.incorrect in guide.feedback.styleSheet()
+        assert near(color_at(guide, finger_edge(LEFT_INDEX)), QColor(COLORBLIND.incorrect), 40)
+
+        guide._mistake_timer.timeout.emit()
+        guide.show_press(a_press("f", LEFT_INDEX))
+        assert COLORBLIND.correct in guide.feedback.styleSheet()

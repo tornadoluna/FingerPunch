@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QDialog, QLabel
 
 from fingerpunch.fingers.attribution import Attribution, Keystroke
 from fingerpunch.ui import finger_guide, main_window
+from fingerpunch.ui.palette import COLORBLIND, STANDARD
 from fingerpunch.ui.results_dialog import NEW_TEXT_RESULT
 from tests import hands
 from tests.conftest import SAMPLE
@@ -142,8 +143,8 @@ class TestProgressRendering:
         type_text(window, "thX")
         html = window.text_label.toHtml().lower()
 
-        assert main_window.styles.SUCCESS.lower() in html
-        assert main_window.styles.DANGER.lower() in html
+        assert STANDARD.correct.lower() in html
+        assert STANDARD.incorrect.lower() in html
 
     def test_html_special_characters_in_the_sample_are_escaped(self, window):
         window.sample_text = "a <b> & c"
@@ -587,12 +588,12 @@ class TestPressAttribution:
     def test_a_correct_press_is_shown_in_the_success_colour(self, tracking_window):
         play_press(tracking_window, "f", hands.LEFT_INDEX)
 
-        assert main_window.styles.SUCCESS in tracking_window.guide.feedback.styleSheet()
+        assert STANDARD.correct in tracking_window.guide.feedback.styleSheet()
 
     def test_a_wrong_press_is_shown_in_the_warning_colour(self, tracking_window):
         play_press(tracking_window, "y", hands.LEFT_INDEX)
 
-        assert main_window.styles.WARNING in tracking_window.guide.feedback.styleSheet()
+        assert STANDARD.incorrect in tracking_window.guide.feedback.styleSheet()
         assert tracking_window.attributions[0].correct is False
 
     def test_an_unseen_press_is_shown_in_the_muted_colour(self, tracking_window):
@@ -682,8 +683,8 @@ def state_at(window, position):
 
 
 WRONG_FINGER = (main_window.styles.WARNING, True)
-RIGHT_FINGER = (main_window.styles.SUCCESS, False)
-WRONG_LETTER = (main_window.styles.DANGER, False)
+RIGHT_FINGER = (STANDARD.correct, False)
+WRONG_LETTER = (STANDARD.incorrect, False)
 
 
 def type_with(window, character, finger):
@@ -871,7 +872,7 @@ class TestWrongSpaces:
         cursor.setPosition(position + 1)
 
         background = cursor.charFormat().background().color().name()
-        assert background == main_window.styles.DANGER_MUTED
+        assert background == STANDARD.incorrect_background
 
         type_text(window, SAMPLE[: position + 1])
         assert cursor.charFormat().background().style() == Qt.NoBrush
@@ -889,3 +890,43 @@ class TestReadingAhead:
 
             assert line.top() >= 0
             assert line.bottom() + line.height() <= window.text_label.viewport().height()
+
+
+class TestPalette:
+    def test_the_window_starts_on_the_standard_palette(self, window):
+        assert window.palette is STANDARD
+        assert window.guide.palette is STANDARD
+
+    def test_switching_recolours_the_text_already_typed(self, window):
+        type_text(window, "the qx")
+
+        window.apply_palette(COLORBLIND)
+
+        assert state_at(window, 0) == (COLORBLIND.correct, False)
+        assert state_at(window, 5) == (COLORBLIND.incorrect, False)
+        assert window.guide.palette is COLORBLIND
+
+    def test_new_typing_uses_the_chosen_palette(self, window):
+        window.apply_palette(COLORBLIND)
+
+        type_text(window, "t")
+
+        assert state_at(window, 0) == (COLORBLIND.correct, False)
+
+    def test_the_choice_is_remembered_for_the_next_window(self, window, monkeypatch):
+        window.apply_palette(COLORBLIND)
+        monkeypatch.setattr(main_window, "DataManager", lambda: window.data_manager)
+
+        fresh = main_window.TypingPracticeApp()
+
+        assert fresh.palette is COLORBLIND
+        assert fresh.guide.palette is COLORBLIND
+        fresh.deleteLater()
+
+    def test_the_settings_button_opens_the_dialog_on_the_current_palette(self, window):
+        with patch.object(main_window, "SettingsDialog") as dialog:
+            window.settings_button.click()
+
+        dialog.assert_called_once_with(STANDARD, window)
+        dialog.return_value.palette_chosen.connect.assert_called_once_with(window.apply_palette)
+        dialog.return_value.exec.assert_called_once()

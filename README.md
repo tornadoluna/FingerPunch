@@ -10,6 +10,7 @@ I type with two fingers. Typing tutors measure speed and accuracy, but none of t
 
 - **Finger guide**: a keyboard and two hands under the text highlight the next key and name the finger for it ("Left index finger"), including Shift for capitals. No camera needed.
 - **Wrong finger feedback**: with tracking on, each letter is matched to the fingertip that pressed it. A wrong finger gets a message ("Y: use your right index, not your left index"), an amber mark in the text, and a per-key breakdown in the results.
+- **Colors for everyone**: finger colors are tested for contrast and stay distinct for the common kinds of colorblindness. A colorblind mode in Settings raises contrast and puts a finger letter (P, R, M, I, T) on every key.
 - **One-click tracking**: one button turns on the camera and runs a short 12-key calibration that learns where the keyboard sits in the picture.
 - **Live stats and history**: speed, accuracy and time while you type. Past sessions show trends, personal bests, results by text length and a practice streak.
 

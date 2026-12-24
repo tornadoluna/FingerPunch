@@ -4,6 +4,7 @@ import pytest
 
 from fingerpunch import __main__ as entry
 from fingerpunch.storage.data_manager import StorageError
+from fingerpunch.ui import styles
 
 
 @pytest.fixture
@@ -32,6 +33,13 @@ class TestStartup:
             entry.main()
 
         core.setApplicationName.assert_called_once_with("FingerPunch")
+
+    def test_tooltips_get_the_dark_theme(self, stubbed_app, monkeypatch):
+        monkeypatch.setattr(entry, "TypingPracticeApp", MagicMock())
+        with pytest.raises(SystemExit):
+            entry.main()
+
+        stubbed_app.setStyleSheet.assert_called_once_with(styles.TOOLTIP_STYLE)
 
     def test_the_window_is_shown_and_the_event_loop_runs(self, stubbed_app, monkeypatch):
         window = MagicMock()

@@ -23,6 +23,7 @@ def main() -> None:
 
     app = QApplication(sys.argv)
     app.setFont(styles.ui_font(11))
+    app.setStyleSheet(styles.TOOLTIP_STYLE)
     QCoreApplication.setApplicationName("FingerPunch")
 
     logger.info("Starting FingerPunch")

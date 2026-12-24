@@ -240,14 +240,32 @@ class TestResultsDialogRouting:
 
 
 class TestSentenceSpacing:
+    def test_the_switch_sits_just_left_of_the_other_controls(self, window):
+        header = window.word_count_combo.parentWidget().layout().itemAt(0).layout()
+        order = [header.itemAt(i).widget() for i in range(header.count())]
+        controls = [window.spacing_switch, window.word_count_combo, window.new_text_button]
+
+        assert [order.index(widget) for widget in controls] == sorted(
+            order.index(widget) for widget in controls
+        )
+        assert header.itemAt(order.index(window.spacing_switch) - 1).spacerItem() is not None
+
+    def test_clicking_the_switch_double_spaces(self, window):
+        window.sample_text = "One two. Three four."
+
+        window.spacing_switch.click()
+
+        assert window.sample_text == "One two.  Three four."
+        assert window.sentence_gap == 2
+
     PASSAGE = "One two. Three four."
 
     def choose(self, window, gap):
-        window.spacing_combo.setCurrentIndex(window.spacing_combo.findData(gap))
+        window.spacing_switch.setChecked(gap == 2)
 
     def test_single_spacing_is_the_default(self, window):
         assert window.sentence_gap == 1
-        assert window.spacing_combo.currentData() == 1
+        assert window.spacing_switch.isChecked() is False
 
     def test_double_spacing_respaces_the_same_passage(self, window, monkeypatch):
         monkeypatch.setattr(main_window, "generate_mixed_text", lambda length: pytest.fail("regenerated"))
@@ -295,7 +313,7 @@ class TestSentenceSpacing:
 
         fresh = main_window.TypingPracticeApp()
 
-        assert fresh.spacing_combo.currentData() == 2
+        assert fresh.spacing_switch.isChecked() is True
         assert fresh.sample_text == "One two.  Three four."
         fresh.deleteLater()
 

@@ -1,9 +1,17 @@
 import pytest
+from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QDialog, QLabel, QPushButton
 
 from fingerpunch.ui import styles
-from fingerpunch.ui.widgets import Card, ComboBox, StatTile, confirm, show_message
+from fingerpunch.ui.widgets import (
+    Card,
+    ComboBox,
+    StatTile,
+    ToggleSwitch,
+    confirm,
+    show_message,
+)
 
 
 @pytest.fixture
@@ -138,3 +146,54 @@ class TestComboBox:
         ]
 
         assert any(abs(color.lightness() - background.lightness()) > 60 for color in arrow)
+
+
+class TestToggleSwitch:
+    @pytest.fixture
+    def switch(self, qapp):
+        widget = ToggleSwitch("Double space")
+        widget.resize(widget.sizeHint())
+        yield widget
+        widget.deleteLater()
+
+    def pixel(self, widget, point):
+        return widget.grab().toImage().pixelColor(point.toPoint())
+
+    def test_it_starts_off(self, switch):
+        assert switch.isCheckable()
+        assert switch.isChecked() is False
+
+    def test_a_click_flips_it_and_says_so(self, switch):
+        flips = []
+        switch.toggled.connect(flips.append)
+
+        switch.click()
+        switch.click()
+
+        assert flips == [True, False]
+
+    def test_the_knob_slides_right_when_on(self, switch):
+        off = switch.knob_rect()
+
+        switch.setChecked(True)
+
+        assert switch.knob_rect().left() > off.left()
+        assert switch.track_rect().contains(switch.knob_rect())
+
+    def test_the_track_lights_up_when_on(self, switch):
+        spot = switch.track_rect().topLeft() + QPointF(4, switch.TRACK_HEIGHT / 2)
+        switch.setChecked(True)
+        lit = self.pixel(switch, switch.track_rect().topRight() + QPointF(-switch.TRACK_HEIGHT - 2, switch.TRACK_HEIGHT / 2))
+
+        assert lit.name() == QColor(styles.ACCENT).name()
+        switch.setChecked(False)
+        assert self.pixel(switch, spot).name() != QColor(styles.ACCENT).name()
+
+    def test_the_label_makes_it_wider(self, qapp):
+        bare = ToggleSwitch()
+
+        assert ToggleSwitch("Double space").sizeHint().width() > bare.sizeHint().width()
+        assert bare.sizeHint().width() == ToggleSwitch.TRACK_WIDTH + 2
+
+    def test_clicking_does_not_steal_focus_from_typing(self, switch):
+        assert switch.focusPolicy() == Qt.TabFocus

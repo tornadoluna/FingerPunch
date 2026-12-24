@@ -42,6 +42,7 @@ from fingerpunch.ui.results_dialog import NEW_TEXT_RESULT, ResultsDialog
 from fingerpunch.ui.widgets import (
     Card,
     ComboBox,
+    ToggleSwitch,
     TypingInput,
     make_button,
     make_label,
@@ -54,7 +55,7 @@ logger = logging.getLogger(__name__)
 TRACKING_HINT = "Start finger tracking below to have your fingers checked."
 WORD_COUNTS: tuple[int, ...] = (10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 150, 200, 300, 500)
 SENTENCE_GAP_SETTING = "sentence_gap"
-SENTENCE_GAPS: dict[int, str] = {1: "Single space", 2: "Double space"}
+SENTENCE_GAPS: tuple[int, ...] = (1, 2)
 NO_VALUE = "\u2013"
 MIN_SPEED_SECONDS = 2
 
@@ -189,6 +190,13 @@ class TypingPracticeApp(QWidget):
     def _build_sample_card(self) -> Card:
         card = Card("Sample Text")
 
+        self.spacing_switch = ToggleSwitch("Double space")
+        self.spacing_switch.setChecked(self.sentence_gap == 2)
+        self.spacing_switch.setToolTip("Two spaces after each period instead of one")
+        self.spacing_switch.toggled.connect(self.on_spacing_toggled)
+        card.header.addWidget(self.spacing_switch)
+        card.header.addSpacing(8)
+
         self.word_count_combo = ComboBox(min_width=76)
         for count in WORD_COUNTS:
             self.word_count_combo.addItem(f"{count} words", count)
@@ -196,14 +204,6 @@ class TypingPracticeApp(QWidget):
         self.word_count_combo.setToolTip("Number of words in the sample text")
         self.word_count_combo.currentIndexChanged.connect(self.on_word_count_changed)
         card.header.addWidget(self.word_count_combo)
-
-        self.spacing_combo = ComboBox(min_width=118)
-        for gap, name in SENTENCE_GAPS.items():
-            self.spacing_combo.addItem(name, gap)
-        self.spacing_combo.setCurrentIndex(self.spacing_combo.findData(self.sentence_gap))
-        self.spacing_combo.setToolTip("Spaces after each period")
-        self.spacing_combo.currentIndexChanged.connect(self.on_spacing_changed)
-        card.header.addWidget(self.spacing_combo)
 
         self.new_text_button = make_button("New Text", styles.secondary_button_style())
         self.new_text_button.clicked.connect(self.load_new_sample_text)
@@ -331,8 +331,8 @@ class TypingPracticeApp(QWidget):
         self.sample_text = self._new_text()
         self.reset_practice()
 
-    def on_spacing_changed(self, position: int) -> None:
-        self.sentence_gap = self.spacing_combo.itemData(position)
+    def on_spacing_toggled(self, double: bool) -> None:
+        self.sentence_gap = 2 if double else 1
         try:
             self.data_manager.save_setting(SENTENCE_GAP_SETTING, self.sentence_gap)
         except StorageError:

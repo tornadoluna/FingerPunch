@@ -2,7 +2,7 @@
 
 import json
 import sqlite3
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 
@@ -12,7 +12,7 @@ from fingerpunch.storage.data_manager import (
     DataManager,
     LengthPerformance,
     Session,
-    StreakDay,
+    count_streaks,
 )
 
 
@@ -134,14 +134,6 @@ class TestRowTypes:
         assert row.text_length == 50
         assert row.test_count == 1
 
-    def test_streak_history_rows_are_named(self, db):
-        db.update_streaks()
-
-        row = db.get_streak_history(30)[0]
-
-        assert isinstance(row, StreakDay)
-        assert row.date == datetime.now().date().isoformat()
-
     def test_a_new_column_does_not_disturb_the_session_row(self, db):
         db.save_session(make_stats(wpm=61.25), "sample text")
         with sqlite3.connect(db.db_path) as conn:
@@ -207,31 +199,20 @@ class TestMigrations:
         assert len(sessions) == 1
         assert sessions[0][9] == 'kept'
 
-    def test_duplicate_streak_rows_collapse_to_the_newest_per_day(self, tmp_path):
+    def test_the_old_streaks_table_is_dropped(self, tmp_path):
         path = legacy_database(str(tmp_path / "legacy.db"))
         with sqlite3.connect(path) as conn:
-            for value in (1, 2, 3, 4):
-                conn.execute(
-                    'INSERT INTO streaks (date, sessions_count, current_streak, longest_streak)'
-                    " VALUES ('2026-03-01', ?, ?, ?)",
-                    (value, value, value),
-                )
+            conn.execute(
+                'INSERT INTO streaks (date, sessions_count, current_streak, longest_streak)'
+                " VALUES ('2026-03-01', 1, 9, 9)",
+            )
             conn.commit()
 
         DataManager(path)
 
         with sqlite3.connect(path) as conn:
-            rows = conn.execute('SELECT sessions_count FROM streaks').fetchall()
-        assert rows == [(4,)]
-
-    def test_one_day_can_no_longer_hold_two_streak_rows(self, db):
-        db.update_streaks()
-
-        with pytest.raises(sqlite3.IntegrityError), sqlite3.connect(db.db_path) as conn:
-            conn.execute(
-                'INSERT INTO streaks (date, sessions_count, current_streak, longest_streak)'
-                " VALUES (DATE('now'), 1, 1, 1)",
-            )
+            tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        assert 'streaks' not in tables
 
     def test_reopening_a_current_database_runs_no_migrations(self, db, monkeypatch):
         ran = []
@@ -253,12 +234,12 @@ class TestMigrations:
         ran = []
         monkeypatch.setattr(
             'fingerpunch.storage.data_manager.MIGRATIONS',
-            [lambda conn: ran.append(1), lambda conn: ran.append(2)],
+            [lambda conn, step=step: ran.append(step) for step in range(1, SCHEMA_VERSION + 1)],
         )
 
         DataManager(path)
 
-        assert ran == [2]
+        assert ran == list(range(2, SCHEMA_VERSION + 1))
 
     def test_opening_the_same_database_repeatedly_is_stable(self, tmp_path):
         path = str(tmp_path / "repeat.db")
@@ -268,7 +249,7 @@ class TestMigrations:
         with sqlite3.connect(path) as conn:
             assert conn.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
             tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        assert {'sessions', 'settings', 'streaks'} <= tables
+        assert {'sessions', 'settings'} <= tables
 
 
 class TestDeleteSession:
@@ -313,15 +294,13 @@ class TestDeleteSession:
     def test_streaks_recalculate_after_a_deletion(self, db):
         insert_session_at(db, (datetime.now() - timedelta(days=1)).isoformat())
         insert_session_at(db, datetime.now().isoformat())
-        db.update_streaks()
         assert db.get_streak_info()["current_streak"] == 2
 
-        today = datetime.now().date().isoformat()
-        doomed = next(s[0] for s in db.get_all_sessions() if s[1].startswith(today))
+        yesterday = (datetime.now() - timedelta(days=1)).date().isoformat()
+        doomed = next(s[0] for s in db.get_all_sessions() if s[1].startswith(yesterday))
         db.delete_session(doomed)
-        db.update_streaks()
 
-        assert db.get_streak_info()["current_streak"] == 0
+        assert db.get_streak_info()["current_streak"] == 1
 
 
 class TestSessionStats:
@@ -455,141 +434,95 @@ class TestPerformanceByLength:
         assert rows[0][5] == 2, "two sessions in the 50-word bucket"
 
 
+DEC = {day: date(2026, 12, day) for day in range(1, 32)}
+
+
+class TestCountStreaks:
+    def test_no_days_means_no_streak(self):
+        assert count_streaks([], DEC[6]) == {'current_streak': 0, 'longest_streak': 0}
+
+    def test_practising_today_extends_the_run(self):
+        info = count_streaks([DEC[1], DEC[2], DEC[3]], DEC[3])
+
+        assert info == {'current_streak': 3, 'longest_streak': 3}
+
+    def test_yesterday_keeps_the_streak_alive_until_today_ends(self):
+        assert count_streaks([DEC[1], DEC[2], DEC[3]], DEC[4])['current_streak'] == 3
+
+    def test_a_missed_day_breaks_the_current_streak_but_not_the_longest(self):
+        info = count_streaks([DEC[1], DEC[2], DEC[3]], DEC[6])
+
+        assert info == {'current_streak': 0, 'longest_streak': 3}
+
+    def test_the_streak_stays_broken_weeks_later(self):
+        assert count_streaks([DEC[1], DEC[2], DEC[3]], DEC[20])['current_streak'] == 0
+
+    def test_a_new_run_after_a_gap_starts_from_one(self):
+        info = count_streaks([DEC[1], DEC[2], DEC[3], DEC[6]], DEC[6])
+
+        assert info == {'current_streak': 1, 'longest_streak': 3}
+
+    def test_the_longest_run_can_be_the_current_one(self):
+        days = [DEC[1], DEC[5], DEC[6], DEC[7], DEC[8]]
+
+        assert count_streaks(days, DEC[8]) == {'current_streak': 4, 'longest_streak': 4}
+
+    def test_days_after_today_are_ignored(self):
+        info = count_streaks([DEC[2], DEC[3], DEC[25], DEC[26]], DEC[3])
+
+        assert info == {'current_streak': 2, 'longest_streak': 2}
+
+    def test_a_run_spans_a_month_boundary(self):
+        days = [date(2026, 2, 27), date(2026, 2, 28), date(2026, 3, 1)]
+
+        assert count_streaks(days, date(2026, 3, 1))['current_streak'] == 3
+
+    def test_repeated_days_count_once(self):
+        assert count_streaks([DEC[2], DEC[2], DEC[3]], DEC[3])['current_streak'] == 2
+
+
 class TestStreaks:
     def test_empty_database_reports_no_streak(self, db):
         assert db.get_streak_info() == {'current_streak': 0, 'longest_streak': 0}
 
-    def test_a_session_today_starts_a_streak(self, db):
+    def test_a_saved_session_starts_a_streak_today(self, db):
         db.save_session(make_stats())
-
-        db.update_streaks()
 
         assert db.get_streak_info()['current_streak'] == 1
 
-    def test_no_sessions_means_no_streak(self, db):
-        db.update_streaks()
+    def test_several_sessions_in_one_day_count_once(self, db):
+        for _ in range(3):
+            db.save_session(make_stats())
 
-        assert db.get_streak_info()['current_streak'] == 0
+        assert db.get_streak_info() == {'current_streak': 1, 'longest_streak': 1}
 
-    def test_updating_twice_in_one_day_does_not_create_duplicate_rows(self, db):
-        db.save_session(make_stats())
+    def test_reading_on_a_later_day_sees_the_gap_without_any_new_write(self, db):
+        for day in (1, 2, 3):
+            insert_session_at(db, datetime(2026, 12, day, 10).isoformat())
+        assert db.get_streak_info(today=DEC[3])['current_streak'] == 3
 
-        db.update_streaks()
-        db.update_streaks()
+        assert db.get_streak_info(today=DEC[6]) == {'current_streak': 0, 'longest_streak': 3}
+        assert db.get_streak_info(today=DEC[20]) == {'current_streak': 0, 'longest_streak': 3}
 
-        with sqlite3.connect(db.db_path) as conn:
-            rows = conn.execute('SELECT COUNT(*) FROM streaks').fetchone()[0]
-        assert rows == 1, "one row per day; streaks.date has no UNIQUE constraint so OR REPLACE cannot replace"
+    def test_deleting_an_unrelated_old_session_changes_nothing(self, db):
+        insert_session_at(db, datetime(2026, 11, 1, 10).isoformat())
+        for day in (4, 5):
+            insert_session_at(db, datetime(2026, 12, day, 10).isoformat())
+        before = db.get_streak_info(today=DEC[6])
 
-    def test_consecutive_days_report_a_two_day_streak(self, db):
-        yesterday = (datetime.now() - timedelta(days=1)).isoformat()
-        insert_session_at(db, yesterday)
+        old = next(s.id for s in db.get_all_sessions() if s.date.startswith('2026-11-01'))
+        db.delete_session(old)
+
+        assert db.get_streak_info(today=DEC[6]) == before == {'current_streak': 2, 'longest_streak': 2}
+
+    def test_reading_the_streak_writes_nothing(self, db):
         insert_session_at(db, datetime.now().isoformat())
 
-        db.update_streaks()
-        db.update_streaks()
+        db.get_streak_info()
 
-        assert db.get_streak_info()['current_streak'] == 2
-
-    def test_three_consecutive_days_build_a_three_day_streak(self, db):
-        for offset in (2, 1, 0):
-            insert_session_at(db, (datetime.now() - timedelta(days=offset)).isoformat())
-
-        db.update_streaks()
-
-        assert db.get_streak_info()['current_streak'] == 3
-
-    def test_a_missed_day_breaks_the_current_streak_but_not_the_longest(self, db):
-        for offset in (5, 4, 3):
-            insert_session_at(db, (datetime.now() - timedelta(days=offset)).isoformat())
-        insert_session_at(db, datetime.now().isoformat())
-
-        db.update_streaks()
-        info = db.get_streak_info()
-
-        assert info['current_streak'] == 1, "the three-day run is not consecutive with today"
-        assert info['longest_streak'] == 3, "the earlier run is still the longest"
-
-    def test_update_streaks_is_idempotent(self, db):
-        for offset in (1, 0):
-            insert_session_at(db, (datetime.now() - timedelta(days=offset)).isoformat())
-
-        for _ in range(5):
-            db.update_streaks()
-
-        assert db.get_streak_info()['current_streak'] == 2, "repeat calls must not inflate the streak"
         with sqlite3.connect(db.db_path) as conn:
-            assert conn.execute('SELECT COUNT(*) FROM streaks').fetchone()[0] == 1
-
-    def test_streak_spans_a_month_boundary(self, db, monkeypatch):
-        from fingerpunch.storage import data_manager
-
-        frozen = datetime(2026, 3, 1, 12, 0, 0)
-
-        class FrozenDateTime(datetime):
-            @classmethod
-            def now(cls, tz=None):
-                return frozen
-
-        monkeypatch.setattr(data_manager, 'datetime', FrozenDateTime)
-
-        insert_session_at(db, datetime(2026, 2, 27, 10, 0, 0).isoformat())
-        insert_session_at(db, datetime(2026, 2, 28, 10, 0, 0).isoformat())
-        insert_session_at(db, frozen.isoformat())
-
-        db.update_streaks()
-
-        assert db.get_streak_info()['current_streak'] == 3, "Feb 27, Feb 28 and Mar 1 are consecutive"
-
-
-class TestStreakHistoryWindow:
-    def _record_streak_on(self, db, day, sessions_count):
-        with sqlite3.connect(db.db_path) as conn:
-            conn.execute(
-                'INSERT INTO streaks (date, sessions_count, current_streak, longest_streak)'
-                ' VALUES (?, ?, 1, 1)',
-                (day.isoformat(), sessions_count),
-            )
-            conn.commit()
-
-    def test_only_days_inside_the_window_are_returned(self, db):
-        today = datetime.now().date()
-        self._record_streak_on(db, today, 1)
-        self._record_streak_on(db, today - timedelta(days=5), 2)
-        self._record_streak_on(db, today - timedelta(days=40), 3)
-
-        counts = [row[1] for row in db.get_streak_history(30)]
-
-        assert sorted(counts) == [1, 2]
-
-    def test_the_window_boundary_is_inclusive(self, db):
-        today = datetime.now().date()
-        self._record_streak_on(db, today - timedelta(days=30), 7)
-
-        assert [row[1] for row in db.get_streak_history(30)] == [7]
-
-    def test_a_day_just_outside_the_window_is_excluded(self, db):
-        today = datetime.now().date()
-        self._record_streak_on(db, today - timedelta(days=31), 7)
-
-        assert db.get_streak_history(30) == []
-
-    def test_a_shorter_window_returns_fewer_days(self, db):
-        today = datetime.now().date()
-        for offset in (0, 3, 10):
-            self._record_streak_on(db, today - timedelta(days=offset), offset + 1)
-
-        assert len(db.get_streak_history(30)) == 3
-        assert len(db.get_streak_history(5)) == 2
-
-    def test_results_come_back_oldest_first(self, db):
-        today = datetime.now().date()
-        self._record_streak_on(db, today, 1)
-        self._record_streak_on(db, today - timedelta(days=2), 2)
-
-        dates = [row[0] for row in db.get_streak_history(30)]
-
-        assert dates == sorted(dates)
+            tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        assert 'streaks' not in tables
 
 
 class TestExportImport:

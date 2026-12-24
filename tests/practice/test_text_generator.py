@@ -24,6 +24,7 @@ from fingerpunch.practice.text_generator import (
     finish,
     generate_mixed_text,
     negation,
+    respace,
     word_count,
 )
 from fingerpunch.practice.vocabulary import NOUNS, VERBS, Tag
@@ -330,3 +331,26 @@ def test_sentences_never_leave_a_single_word():
 def test_falls_back_to_a_short_sentence(monkeypatch):
     monkeypatch.setattr(text_generator.TextWriter, "_sentence", lambda self: "one two three four five six.")
     assert word_count(writer().sentence(5)) == 3
+
+
+def test_double_spacing_widens_every_sentence_gap():
+    assert respace("One two. Three four. Five.", 2) == "One two.  Three four.  Five."
+
+
+def test_single_spacing_narrows_double_gaps():
+    assert respace("One two.  Three four.  Five.", 1) == "One two. Three four. Five."
+
+
+def test_respacing_keeps_the_words_and_their_order():
+    text = generate_mixed_text(200, random.Random(5))
+    spaced = respace(text, 2)
+    assert spaced.split() == text.split()
+    assert respace(spaced, 1) == text
+
+
+def test_respacing_leaves_spaces_inside_sentences_alone():
+    assert respace("Dogs run fast. Cats sleep.", 2) == "Dogs run fast.  Cats sleep."
+
+
+def test_respacing_adds_no_trailing_space():
+    assert respace("Go.", 2) == "Go."

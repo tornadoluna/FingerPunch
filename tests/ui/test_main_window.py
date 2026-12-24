@@ -239,6 +239,84 @@ class TestResultsDialogRouting:
         assert window.input_edit.toPlainText() == SAMPLE
 
 
+class TestSentenceSpacing:
+    PASSAGE = "One two. Three four."
+
+    def choose(self, window, gap):
+        window.spacing_combo.setCurrentIndex(window.spacing_combo.findData(gap))
+
+    def test_single_spacing_is_the_default(self, window):
+        assert window.sentence_gap == 1
+        assert window.spacing_combo.currentData() == 1
+
+    def test_double_spacing_respaces_the_same_passage(self, window, monkeypatch):
+        monkeypatch.setattr(main_window, "generate_mixed_text", lambda length: pytest.fail("regenerated"))
+        window.sample_text = self.PASSAGE
+
+        self.choose(window, 2)
+
+        assert window.sample_text == "One two.  Three four."
+        assert window.text_label.toPlainText() == "One two.  Three four."
+
+    def test_switching_back_restores_single_spaces(self, window):
+        window.sample_text = self.PASSAGE
+        self.choose(window, 2)
+
+        self.choose(window, 1)
+
+        assert window.sample_text == self.PASSAGE
+
+    def test_changing_the_spacing_resets_typing(self, window):
+        window.sample_text = self.PASSAGE
+        type_text(window, "One two.")
+
+        self.choose(window, 2)
+
+        assert window.input_edit.toPlainText() == ""
+        assert window.start_time is None
+
+    def test_new_text_uses_the_chosen_spacing(self, window, monkeypatch):
+        self.choose(window, 2)
+        monkeypatch.setattr(main_window, "generate_mixed_text", lambda length: self.PASSAGE)
+
+        window.load_new_sample_text()
+
+        assert window.sample_text == "One two.  Three four."
+
+    def test_the_choice_is_remembered(self, window):
+        self.choose(window, 2)
+
+        assert window.data_manager.get_setting(main_window.SENTENCE_GAP_SETTING) == 2
+
+    def test_a_new_window_starts_with_the_saved_spacing(self, window, monkeypatch):
+        window.data_manager.save_setting(main_window.SENTENCE_GAP_SETTING, 2)
+        monkeypatch.setattr(main_window, "DataManager", lambda: window.data_manager)
+        monkeypatch.setattr(main_window, "generate_mixed_text", lambda length: self.PASSAGE)
+
+        fresh = main_window.TypingPracticeApp()
+
+        assert fresh.spacing_combo.currentData() == 2
+        assert fresh.sample_text == "One two.  Three four."
+        fresh.deleteLater()
+
+    @pytest.mark.parametrize("stored", [3, "2", [2], None])
+    def test_an_unusable_saved_value_falls_back_to_single(self, window, stored):
+        window.data_manager.save_setting(main_window.SENTENCE_GAP_SETTING, stored)
+
+        assert main_window.saved_sentence_gap(window.data_manager) == 1
+
+    def test_an_unreadable_setting_falls_back_to_single(self, window):
+        with patch.object(window.data_manager, "get_setting", side_effect=main_window.StorageError("x")):
+            assert main_window.saved_sentence_gap(window.data_manager) == 1
+
+    def test_a_failed_save_still_respaces(self, window):
+        window.sample_text = self.PASSAGE
+        with patch.object(window.data_manager, "save_setting", side_effect=main_window.StorageError("x")):
+            self.choose(window, 2)
+
+        assert window.sample_text == "One two.  Three four."
+
+
 class TestSampleLength:
     def test_choosing_a_word_count_regenerates_the_sample(self, window, monkeypatch):
         requested = []

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import random
+import re
 from collections import deque
 from collections.abc import Callable, Sequence
 from enum import Enum
@@ -310,3 +311,10 @@ def generate_mixed_text(length: int = 50, rng: random.Random | None = None) -> s
         sentences.append(sentence)
         remaining -= word_count(sentence)
     return " ".join(sentences)
+
+
+SENTENCE_END = re.compile(r"\. +(?=\S)")
+
+
+def respace(text: str, gap: int) -> str:
+    return SENTENCE_END.sub("." + " " * gap, text)

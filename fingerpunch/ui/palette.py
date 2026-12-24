@@ -28,6 +28,7 @@ class Palette(NamedTuple):
     incorrect: str
     incorrect_background: str
     markers: bool
+    dim_strength: float
 
 
 STANDARD = Palette(
@@ -47,6 +48,7 @@ STANDARD = Palette(
     incorrect="#f25063",
     incorrect_background="#381519",
     markers=False,
+    dim_strength=0.45,
 )
 
 COLORBLIND = Palette(
@@ -67,6 +69,7 @@ COLORBLIND = Palette(
     incorrect="#f3945e",
     incorrect_background="#4a2a14",
     markers=True,
+    dim_strength=0.4,
 )
 
 PALETTES: tuple[Palette, ...] = (STANDARD, COLORBLIND)

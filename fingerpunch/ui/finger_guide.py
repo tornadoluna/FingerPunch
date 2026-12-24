@@ -32,7 +32,6 @@ VIEW_HEIGHT = 118
 KEYBOARD_TOP = 7.0
 FINGER_WIDTH = 13.0
 OUTLINE_WIDTH = 2.0
-DIM_STRENGTH = 0.3
 MISTAKE_MS = 3000
 
 MARKER_INSET = 2.0
@@ -126,7 +125,7 @@ def finger_color(finger: Finger, active: bool, palette: Palette = STANDARD) -> Q
     base = QColor(styles.BG_SURFACE)
     return QColor(
         *(
-            round(low + (high - low) * DIM_STRENGTH)
+            round(low + (high - low) * palette.dim_strength)
             for low, high in zip(base.getRgb()[:3], color.getRgb()[:3], strict=True)
         )
     )

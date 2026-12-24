@@ -219,20 +219,19 @@ class TestDeleteSession:
     def test_deleting_recalculates_the_streak(self, dialog, db, monkeypatch):
         insert_session_at(db, (datetime.now() - timedelta(days=1)).isoformat())
         insert_session_at(db, datetime.now().isoformat())
-        db.update_streaks()
         widget = dialog(db)
         monkeypatch.setattr(history_dialog, "confirm", lambda *args, **kwargs: True)
         assert db.get_streak_info()["current_streak"] == 2
 
-        today = format_day(datetime.now())
+        yesterday = format_day(datetime.now() - timedelta(days=1))
         row = next(
             i for i in range(widget.sessions_table.rowCount())
-            if widget.sessions_table.item(i, 0).text() == today
+            if widget.sessions_table.item(i, 0).text() == yesterday
         )
         widget.sessions_table.selectRow(row)
         widget._delete_selected_session()
 
-        assert db.get_streak_info()["current_streak"] == 0
+        assert db.get_streak_info()["current_streak"] == 1
 
     def test_the_delete_button_disables_again_after_the_last_row_goes(self, dialog, db, monkeypatch):
         insert_session_at(db, datetime.now().isoformat())
@@ -453,7 +452,6 @@ class TestProgressTab:
     def test_the_streak_and_recent_days_are_shown(self, dialog, db):
         for offset in (0, 1, 5, 40):
             insert_session_at(db, (datetime.now() - timedelta(days=offset)).isoformat())
-        db.update_streaks()
         widget = dialog(db)
 
         shown = card_tiles(widget, "Daily Practice")
@@ -464,10 +462,14 @@ class TestProgressTab:
         (strip,) = widget.findChildren(ActivityStrip)
         assert strip.days[-1].sessions == 1
 
-    def test_a_database_with_sessions_but_no_streak_rows_still_renders(self, dialog, db):
-        insert_session_at(db, datetime.now().isoformat())
+    def test_a_gap_since_the_last_session_shows_a_broken_streak(self, dialog, db):
+        for offset in (5, 4, 3):
+            insert_session_at(db, (datetime.now() - timedelta(days=offset)).isoformat())
 
-        assert card_tiles(dialog(db), "Daily Practice")["Current Streak"].value.text() == "0 days"
+        shown = card_tiles(dialog(db), "Daily Practice")
+
+        assert shown["Current Streak"].value.text() == "0 days"
+        assert shown["Longest Streak"].value.text() == "3 days"
 
     def test_a_single_day_is_not_plural(self):
         assert [count_days(days) for days in (0, 1, 2)] == ["0 days", "1 day", "2 days"]

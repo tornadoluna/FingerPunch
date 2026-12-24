@@ -72,14 +72,6 @@ class TestFinishingASessionSurvivesStorageFailure:
         message.assert_called_once()
         assert message.call_args[0][1] == "Session not saved"
 
-    def test_a_streak_failure_is_handled_too(self, window, results_dialog):
-        with patch.object(window.data_manager, "update_streaks", side_effect=StorageError("full")), \
-             patch.object(main_window, "show_message") as message:
-            window.input_edit.setPlainText(window.sample_text)
-
-        message.assert_called_once()
-        results_dialog.assert_called_once()
-
     def test_a_successful_save_shows_no_warning(self, window, results_dialog):
         with patch.object(main_window, "show_message") as message:
             window.input_edit.setPlainText(window.sample_text)

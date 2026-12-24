@@ -388,7 +388,6 @@ class TypingPracticeApp(QWidget):
         report = self.finger_report()
         try:
             self.data_manager.save_session(stats, self.sample_text)
-            self.data_manager.update_streaks()
         except StorageError:
             logger.exception("Could not save the finished session")
             show_message(

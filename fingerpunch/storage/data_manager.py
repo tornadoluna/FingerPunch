@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -73,10 +73,23 @@ class LengthPerformance(NamedTuple):
     test_count: int
 
 
-class StreakDay(NamedTuple):
-    date: str
-    sessions_count: int
-    current_streak: int
+def count_streaks(days: Iterable[date], today: date) -> StreakInfo:
+    active = {day for day in days if day <= today}
+
+    longest = run = 0
+    previous = None
+    for day in sorted(active):
+        run = run + 1 if previous == day - timedelta(days=1) else 1
+        longest = max(longest, run)
+        previous = day
+
+    current = 0
+    day = today if today in active else today - timedelta(days=1)
+    while day in active:
+        current += 1
+        day -= timedelta(days=1)
+
+    return {'current_streak': current, 'longest_streak': longest}
 
 
 def _migration_1_initial_schema(conn: sqlite3.Connection) -> None:
@@ -119,9 +132,14 @@ def _migration_2_one_streak_row_per_day(conn: sqlite3.Connection) -> None:
     conn.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_streaks_date ON streaks(date)')
 
 
+def _migration_3_streaks_computed_from_sessions(conn: sqlite3.Connection) -> None:
+    conn.execute('DROP TABLE IF EXISTS streaks')
+
+
 MIGRATIONS = [
     _migration_1_initial_schema,
     _migration_2_one_streak_row_per_day,
+    _migration_3_streaks_computed_from_sessions,
 ]
 SCHEMA_VERSION = len(MIGRATIONS)
 
@@ -380,80 +398,8 @@ class DataManager:
             'total_improvement': round(total_improvement, 1)
         }
 
-    def update_streaks(self) -> None:
-        """Derived from the distinct session dates, so it is idempotent and repairs bad rows."""
+    def get_streak_info(self, today: date | None = None) -> StreakInfo:
         with self._connect() as conn:
-            cursor = conn.cursor()
-
-            cursor.execute('SELECT DISTINCT DATE(date) FROM sessions')
-            active_days = {date.fromisoformat(row[0]) for row in cursor.fetchall() if row[0]}
-
-            today = datetime.now().date()
-            cursor.execute('SELECT COUNT(*) FROM sessions WHERE DATE(date) = ?', (today.isoformat(),))
-            today_sessions = cursor.fetchone()[0]
-
-            current_streak = 0
-            day = today
-            while day in active_days:
-                current_streak += 1
-                day -= timedelta(days=1)
-
-            longest_streak = 0
-            run = 0
-            previous = None
-            for day in sorted(active_days):
-                run = run + 1 if previous is not None and day - previous == timedelta(days=1) else 1
-                longest_streak = max(longest_streak, run)
-                previous = day
-
-            cursor.execute(
-                'SELECT id FROM streaks WHERE date = ? ORDER BY id DESC LIMIT 1',
-                (today.isoformat(),),
-            )
-            existing = cursor.fetchone()
-            if existing:
-                cursor.execute(
-                    'UPDATE streaks SET sessions_count = ?, current_streak = ?, longest_streak = ?'
-                    ' WHERE date = ?',
-                    (today_sessions, current_streak, longest_streak, today.isoformat()),
-                )
-            else:
-                cursor.execute(
-                    'INSERT INTO streaks (date, sessions_count, current_streak, longest_streak)'
-                    ' VALUES (?, ?, ?, ?)',
-                    (today.isoformat(), today_sessions, current_streak, longest_streak),
-                )
-
-            conn.commit()
-
-    def get_streak_info(self) -> StreakInfo:
-        with self._connect() as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                'SELECT current_streak, longest_streak FROM streaks ORDER BY date DESC, id DESC LIMIT 1'
-            )
-            result = cursor.fetchone()
-
-            if result:
-                current_streak, longest_streak = result
-                return {
-                    'current_streak': current_streak,
-                    'longest_streak': longest_streak
-                }
-            else:
-                return {
-                    'current_streak': 0,
-                    'longest_streak': 0
-                }
-
-    def get_streak_history(self, days: int = 30) -> list[StreakDay]:
-        with self._connect() as conn:
-            cursor = conn.cursor()
-            cutoff = (datetime.now().date() - timedelta(days=days)).isoformat()
-            cursor.execute(
-                'SELECT date, sessions_count, current_streak FROM streaks'
-                ' WHERE date >= ? ORDER BY date',
-                (cutoff,),
-            )
-            return [StreakDay(*row) for row in cursor.fetchall()]
-
+            rows = conn.execute('SELECT DISTINCT DATE(date) FROM sessions').fetchall()
+        days = (date.fromisoformat(row[0]) for row in rows if row[0])
+        return count_streaks(days, today or datetime.now().date())

@@ -233,7 +233,6 @@ class HistoryDialog(QDialog):
 
         try:
             self.data_manager.delete_session(session_id)
-            self.data_manager.update_streaks()
         except StorageError:
             logger.exception("Could not delete session %s", session_id)
             show_message(

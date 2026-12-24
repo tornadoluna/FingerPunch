@@ -2,7 +2,17 @@ from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import QMimeData, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import (
+    QEvent,
+    QMimeData,
+    QObject,
+    QPoint,
+    QPointF,
+    QRectF,
+    QSize,
+    Qt,
+    Signal,
+)
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -14,6 +24,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QAbstractButton,
+    QApplication,
     QComboBox,
     QDialog,
     QFrame,
@@ -21,6 +32,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QTextEdit,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
@@ -184,6 +196,33 @@ class ToggleSwitch(QAbstractButton):
                 self.text(),
             )
         painter.end()
+
+
+class EdgeToolTips(QObject):
+    GAP = 4
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if event.type() != QEvent.Type.ToolTip or not isinstance(watched, QWidget) or not watched.toolTip():
+            return False
+        corner = watched.mapToGlobal(QPoint(0, watched.height() + self.GAP))
+        QToolTip.showText(corner, watched.toolTip(), watched, watched.rect())
+        tip = visible_tooltip()
+        if tip is not None:
+            screen = watched.screen().availableGeometry()
+            size = tip.frameGeometry().size()
+            x = min(corner.x(), screen.right() + 1 - size.width())
+            y = corner.y()
+            if y + size.height() > screen.bottom() + 1:
+                y = watched.mapToGlobal(QPoint(0, 0)).y() - self.GAP - size.height()
+            tip.move(x, y)
+        return True
+
+
+def visible_tooltip() -> QLabel | None:
+    for widget in QApplication.topLevelWidgets():
+        if widget.metaObject().className() == "QTipLabel" and widget.isVisible():
+            return widget
+    return None
 
 
 def _message_dialog(parent: QWidget | None, title: str, message: str) -> tuple[QDialog, QVBoxLayout]:

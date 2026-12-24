@@ -12,7 +12,7 @@ from fingerpunch.logging_config import (
 from fingerpunch.storage.data_manager import StorageError
 from fingerpunch.ui import styles
 from fingerpunch.ui.main_window import TypingPracticeApp
-from fingerpunch.ui.widgets import show_message
+from fingerpunch.ui.widgets import EdgeToolTips, show_message
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +24,7 @@ def main() -> None:
     app = QApplication(sys.argv)
     app.setFont(styles.ui_font(11))
     app.setStyleSheet(styles.TOOLTIP_STYLE)
+    app.installEventFilter(EdgeToolTips(app))
     QCoreApplication.setApplicationName("FingerPunch")
 
     logger.info("Starting FingerPunch")

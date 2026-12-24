@@ -1,16 +1,18 @@
 import pytest
-from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QDialog, QLabel, QPushButton
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QColor, QHelpEvent
+from PySide6.QtWidgets import QDialog, QLabel, QPushButton, QToolTip
 
 from fingerpunch.ui import styles
 from fingerpunch.ui.widgets import (
     Card,
     ComboBox,
+    EdgeToolTips,
     StatTile,
     ToggleSwitch,
     confirm,
     show_message,
+    visible_tooltip,
 )
 
 
@@ -197,3 +199,60 @@ class TestToggleSwitch:
 
     def test_clicking_does_not_steal_focus_from_typing(self, switch):
         assert switch.focusPolicy() == Qt.TabFocus
+
+
+class TestEdgeToolTips:
+    @pytest.fixture
+    def button(self, qapp):
+        button = QPushButton("Hover me")
+        button.setGeometry(200, 150, 120, 30)
+        button.show()
+        qapp.processEvents()
+        yield button
+        QToolTip.hideText()
+        button.deleteLater()
+
+    def hover(self, widget, x):
+        spot = QPoint(x, widget.height() // 2)
+        return EdgeToolTips().eventFilter(widget, QHelpEvent(QEvent.Type.ToolTip, spot, widget.mapToGlobal(spot)))
+
+    def test_the_tip_opens_under_the_left_edge_wherever_you_hover(self, button):
+        button.setToolTip("Explains the button")
+        corner = button.mapToGlobal(QPoint(0, button.height() + EdgeToolTips.GAP))
+
+        for x in (5, 60, 115):
+            assert self.hover(button, x)
+            tip = visible_tooltip()
+            assert tip.text() == "Explains the button"
+            assert tip.pos() == corner
+
+    def test_the_tip_stays_on_screen_near_the_right_edge(self, button):
+        screen = button.screen().availableGeometry()
+        button.move(screen.right() - button.width(), 150)
+        button.setToolTip("A tip long enough to run past the right edge of the screen")
+
+        self.hover(button, 10)
+
+        tip = visible_tooltip()
+        assert tip.frameGeometry().right() <= screen.right()
+        assert tip.x() < button.mapToGlobal(QPoint(0, 0)).x()
+
+    def test_the_tip_opens_above_when_there_is_no_room_below(self, button):
+        screen = button.screen().availableGeometry()
+        button.move(200, screen.bottom() - button.height())
+        button.setToolTip("Explains the button")
+
+        self.hover(button, 10)
+
+        tip = visible_tooltip()
+        assert tip.frameGeometry().bottom() < button.mapToGlobal(QPoint(0, 0)).y()
+        assert tip.x() == button.mapToGlobal(QPoint(0, 0)).x()
+
+    def test_widgets_without_a_tip_are_left_alone(self, button):
+        assert not self.hover(button, 10)
+        assert visible_tooltip() is None
+
+    def test_other_events_pass_through(self, button):
+        button.setToolTip("Explains the button")
+
+        assert not EdgeToolTips().eventFilter(button, QEvent(QEvent.Type.Enter))

@@ -14,6 +14,7 @@ def stubbed_app(monkeypatch):
     monkeypatch.setattr(entry, "QApplication", lambda argv: app)
     monkeypatch.setattr(entry, "configure_logging", MagicMock())
     monkeypatch.setattr(entry, "install_excepthook", MagicMock())
+    monkeypatch.setattr(entry, "EdgeToolTips", MagicMock())
     return app
 
 
@@ -40,6 +41,14 @@ class TestStartup:
             entry.main()
 
         stubbed_app.setStyleSheet.assert_called_once_with(styles.TOOLTIP_STYLE)
+
+    def test_tooltips_open_from_the_left_edge(self, stubbed_app, monkeypatch):
+        monkeypatch.setattr(entry, "TypingPracticeApp", MagicMock())
+        with pytest.raises(SystemExit):
+            entry.main()
+
+        entry.EdgeToolTips.assert_called_once_with(stubbed_app)
+        stubbed_app.installEventFilter.assert_called_once_with(entry.EdgeToolTips.return_value)
 
     def test_the_window_is_shown_and_the_event_loop_runs(self, stubbed_app, monkeypatch):
         window = MagicMock()
